@@ -1,0 +1,88 @@
+services:
+  db:
+    image: postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: unidone
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      UNIDONE_DB_PASSWORD: ${UNIDONE_DB_PASSWORD:?Set UNIDONE_DB_PASSWORD in .env}
+    volumes:
+      - postgres:/var/lib/postgresql
+    configs:
+      - source: init_db
+        target: /docker-entrypoint-initdb.d/10-unidone.sql
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$UNIDONE_DB_PASSWORD\" psql -h 127.0.0.1 -U unidone -d unidone -Atqc 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  api:
+    image: ${UNIDONE_IMAGE_REGISTRY:-ghcr.io/goduni}/unidone-api:${UNIDONE_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      BIND_ADDR: 0.0.0.0:3000
+      DATABASE_URL: postgresql://unidone@db:5432/unidone
+      PGPASSWORD: ${UNIDONE_DB_PASSWORD:?Set UNIDONE_DB_PASSWORD in .env}
+      MCP_PUBLIC_HOST: ${UNIDONE_HOST:-localhost}
+      ATTACHMENT_UPLOAD_LIMIT_MIB: ${ATTACHMENT_UPLOAD_LIMIT_MIB:-50}
+      AWS_BUCKET: ${AWS_BUCKET:?Set AWS_BUCKET to your private S3 bucket}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ENDPOINT_URL_S3:
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      WEB_PUSH_SUBJECT:
+      WEB_PUSH_PRIVATE_KEY_FILE:
+      TELEGRAM_BOT_TOKEN:
+      TELEGRAM_API_BASE_URL:
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
+      DATABASE_MAX_CONNECTIONS: ${DATABASE_MAX_CONNECTIONS:-30}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      RUST_LOG: ${RUST_LOG:-unidone=info}
+      LOG_FORMAT: ${LOG_FORMAT:-pretty}
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ready)\" = 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  web:
+    image: ${UNIDONE_IMAGE_REGISTRY:-ghcr.io/goduni}/unidone-web:${UNIDONE_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      UNIDONE_HOST: ${UNIDONE_HOST:-localhost}
+    ports:
+      - "${UNIDONE_HTTP_PORT:-80}:80"
+      - "${UNIDONE_HTTPS_PORT:-443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+configs:
+  init_db:
+    content: |
+      \set ON_ERROR_STOP on
+      \getenv app_password UNIDONE_DB_PASSWORD
+      CREATE ROLE unidone LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD :'app_password';
+      ALTER DATABASE unidone OWNER TO unidone;
+      CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+volumes:
+  postgres:
+  caddy_data:
+  caddy_config:

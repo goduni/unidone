@@ -1,0 +1,49 @@
+use super::error::AuthError;
+use crate::{User, domain::locale::Locale};
+use uuid::Uuid;
+
+#[derive(serde::Serialize)]
+pub(crate) struct IssuedToken {
+    pub id: Uuid,
+    pub name: String,
+    pub token: String,
+}
+
+pub(crate) fn validate_token_name<'name>(
+    name: &'name str,
+    field: &'static str,
+) -> Result<&'name str, AuthError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 80 || trimmed.chars().any(char::is_control) {
+        return Err(AuthError::InvalidTokenName(field));
+    }
+    Ok(trimmed)
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+pub(crate) struct PersonalToken {
+    pub name: String,
+    pub id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: time::OffsetDateTime,
+}
+
+pub(crate) struct AccountSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub login: String,
+    pub avatar_url: Option<String>,
+    pub locale: Locale,
+}
+
+impl AccountSummary {
+    pub(crate) fn from_registered(user: &User, locale: Locale) -> Self {
+        Self {
+            id: user.id(),
+            name: user.profile().name.clone(),
+            login: user.profile().login.clone(),
+            avatar_url: user.profile().avatar_url.clone(),
+            locale,
+        }
+    }
+}

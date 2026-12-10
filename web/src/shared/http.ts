@@ -1,0 +1,86 @@
+import { tr } from "./i18n";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+// A document keeps the identity under which its forms and asynchronous work were opened.
+let expectedAccount: string | undefined;
+export function bindSession(id: string) {
+  expectedAccount ??= id;
+}
+export async function api(
+  path: string,
+  options: RequestInit = {},
+): Promise<unknown> {
+  if (!path.startsWith("/api/"))
+    throw new Error(tr("Некорректный путь API", "Invalid API path"));
+  const headers = new Headers(options.headers);
+  if (expectedAccount && !headers.has("X-Unidone-Account"))
+    headers.set("X-Unidone-Account", expectedAccount);
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null);
+    const issue = data && typeof data === "object" ? data : {};
+    const code =
+      "code" in issue && typeof issue.code === "string" ? issue.code : "";
+    const message =
+      "message" in issue && typeof issue.message === "string"
+        ? issue.message
+        : tr("Ошибка запроса HTTP {status}", "HTTP request error {status}", {
+            status: response.status,
+          });
+    if (code === "session_required" && expectedAccount) location.reload();
+    throw new ApiError(response.status, code, message);
+  }
+  if (response.status === 204) return undefined;
+  const text = await response.text();
+  return text ? JSON.parse(text) : undefined;
+}
+export function write(path: string, method: string, body?: unknown) {
+  return api(
+    path,
+    body === undefined
+      ? { method }
+      : {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+}
+export function problem(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status === 429)
+      return tr(
+        "Слишком много попыток. Подождите немного и повторите.",
+        "Too many attempts. Wait a moment and try again.",
+      );
+    if (error.status === 403 || error.status === 404)
+      return tr(
+        "Нет доступа или объект больше недоступен.",
+        "Access denied or this item is no longer available.",
+      );
+    if (error.status === 401)
+      return tr("Проверьте логин и пароль.", "Check your login and password.");
+    return error.message;
+  }
+  if (error instanceof TypeError)
+    return tr(
+      "Не удалось связаться с сервером. Проверьте подключение.",
+      "Could not reach the server. Check your connection.",
+    );
+  return error instanceof Error
+    ? error.message
+    : tr("Не удалось выполнить запрос.", "Request failed.");
+}

@@ -1,0 +1,86 @@
+use crate::TaskPriority;
+use serde::{Deserialize, Serialize};
+use sqlx::types::Decimal;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct BoardTask {
+    id: Uuid,
+    title: String,
+    reference: String,
+    #[sqlx(try_from = "Decimal")]
+    number: u64,
+    board_id: Uuid,
+    column_id: Uuid,
+    #[sqlx(try_from = "i64")]
+    position: u64,
+    #[sqlx(try_from = "String")]
+    priority: TaskPriority,
+    label_ids: Vec<Uuid>,
+    parent_id: Option<Uuid>,
+    assignee_id: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339::option")]
+    due_at: Option<OffsetDateTime>,
+    is_complete: bool,
+    comment_count: i64,
+    child_count: i64,
+    cover_id: Option<Uuid>,
+    cover_name: Option<String>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct SearchHit {
+    id: Uuid,
+    reference: String,
+    title: String,
+    project_id: Uuid,
+    project_name: String,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct TaskReferenceHit {
+    id: Uuid,
+    project_id: Uuid,
+    reference: String,
+    title: String,
+    status_name: String,
+    is_complete: bool,
+}
+
+pub(crate) struct HitSearch {
+    pub project: Option<Uuid>,
+    pub query: String,
+    pub offset: u32,
+    pub limit: u16,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DeadlineScope {
+    #[default]
+    Mine,
+    All,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct DeadlineTask {
+    pub id: Uuid,
+    pub space_id: Uuid,
+    pub project_id: Uuid,
+    pub project_name: String,
+    pub reference: String,
+    pub title: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub due_at: OffsetDateTime,
+    #[sqlx(try_from = "String")]
+    pub priority: TaskPriority,
+    pub assignee_id: Option<Uuid>,
+    pub status_name: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct DeadlineTaskList {
+    pub tasks: Vec<DeadlineTask>,
+    pub truncated: bool,
+}

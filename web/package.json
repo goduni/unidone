@@ -1,0 +1,36 @@
+{
+  "name": "unidone-web",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/goduni/unidone.git",
+    "directory": "web"
+  },
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.tools.json",
+    "lint": "oxlint --deny-warnings --report-unused-disable-directives .",
+    "arch": "depcruise --config .dependency-cruiser.mjs src",
+    "check": "bun run format:check && bun run typecheck && bun run lint && bun run arch && bun test && bun run build"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "dependency-cruiser": "18.8.0",
+    "oxlint": "1.94.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "vite": "8.3.8"
+  },
+  "trustedDependencies": []
+}

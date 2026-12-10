@@ -1,0 +1,194 @@
+.picker {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.picker-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.picker-control input[role="combobox"] {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--input-edge);
+  border-radius: var(--radius-control);
+  padding: 6px 30px 6px 10px;
+  font: 400 var(--type-control)/1.4 var(--font-ui);
+  text-overflow: ellipsis;
+  color: var(--text);
+  background: var(--canvas);
+  min-height: 36px;
+  cursor: pointer;
+}
+.picker-control:has(.picker-leading) input[role="combobox"] {
+  padding-inline-start: 38px;
+}
+@media (hover: hover) {
+  .picker-control input[role="combobox"]:enabled:hover {
+    background: var(--surface-subtle);
+  }
+}
+.picker-control[data-open] input[role="combobox"] {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+.picker-control[data-open] input:not([readonly]) {
+  cursor: text;
+}
+.picker-control > svg {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+  color: var(--text-muted);
+  transition:
+    color var(--ease-state),
+    transform var(--ease-state);
+}
+.picker-control[data-open] > svg {
+  color: var(--accent);
+  transform: rotate(180deg);
+}
+.picker-leading {
+  position: absolute;
+  z-index: 1;
+  left: 9px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  pointer-events: none;
+}
+.inline-field .picker-control input[role="combobox"] {
+  background: transparent;
+  border-color: transparent;
+  min-height: 30px;
+  padding-block: 3px;
+}
+.inline-field .picker-control input[role="combobox"]:focus {
+  background: var(--surface-subtle);
+}
+@media (hover: hover) {
+  .inline-field .picker-control input[role="combobox"]:enabled:hover {
+    background: var(--surface-subtle);
+  }
+}
+.picker-menu {
+  z-index: 12;
+  display: block;
+  box-sizing: border-box;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-panel);
+  color: var(--text);
+  background: var(--canvas);
+  box-shadow: var(--elevation-dialog);
+  font: 400 var(--type-control)/1.35 var(--font-ui);
+}
+.picker-menu .picker-option,
+.picker-menu .picker-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  min-height: 34px;
+  padding: 6px 8px;
+  gap: 9px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .picker-menu .picker-option:hover,
+  .picker-menu .picker-action:hover {
+    background: var(--hover);
+  }
+}
+.picker-menu .picker-option[data-active] {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--focus);
+}
+@media (forced-colors: active) {
+  .picker-menu .picker-option[data-active] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.picker-option[aria-selected="true"] > svg {
+  color: var(--accent);
+  margin-inline-start: auto;
+  flex: none;
+}
+.picker-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 23px;
+}
+.picker-copy {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.picker-copy small,
+.picker-group,
+.picker-empty {
+  font-size: var(--type-micro);
+  color: var(--text-muted);
+}
+.picker-group,
+.picker-empty {
+  display: block;
+  padding: 8px;
+}
+.picker-group:not(:first-child) {
+  border-top: 1px solid var(--line-subtle);
+  margin-top: 3px;
+}
+.picker-menu:has(.picker-footer) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.picker-options {
+  display: block;
+}
+.picker-menu:has(.picker-footer) .picker-options {
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.picker-footer {
+  flex: none;
+  display: block;
+  border-top: 1px solid var(--line-subtle);
+}
+.picker-menu .picker-action {
+  padding: 8px 12px;
+  border-radius: 0 0 calc(var(--radius-panel) - 1px)
+    calc(var(--radius-panel) - 1px);
+  font-weight: 500;
+  color: var(--accent);
+}
+.picker-menu .picker-action:active {
+  background: var(--active);
+}
+.picker-menu .picker-action:focus-visible {
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .picker-menu .picker-option,
+  .picker-menu .picker-action {
+    min-height: 44px;
+  }
+}

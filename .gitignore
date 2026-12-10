@@ -1,0 +1,64 @@
+# Local environment and credentials
+.env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+!.env.template
+!.env.*.template
+.secrets/
+/secrets/
+/.aws/
+/.cargo/credentials
+/.cargo/credentials.toml
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+vapid.der
+/unidone-local-ca.crt
+
+# Local PostgreSQL and object-store data
+/data/
+/pgdata/
+/uploads/
+/backups/
+*.dump
+*.sql.gz
+
+# Cargo, Bun, Vite and TypeScript
+/target/
+node_modules/
+/web/dist/
+/web/.vite/
+/web/coverage/
+*.tsbuildinfo
+/web/bun.lock.????????-????-????-????-????????????
+
+# Archives produced or downloaded by the release workflow
+unidone-linux-x86_64.tar.gz
+unidone-web.tar.gz
+/SHA256SUMS
+/release/SHA256SUMS
+
+# Local runs and temporary directories created by the web tooling
+/.cache/
+/.tmp/
+/tmp/
+/logs/
+/*.log
+/web/*.log
+*.har
+unidone-browser-*/
+unidone-local-tls-*/
+unidone-lock-*/
+
+# Editor state and OS metadata
+.idea/workspace.xml
+.idea/shelf/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

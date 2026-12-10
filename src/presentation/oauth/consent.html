@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="{lang}">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {{
+    color-scheme: light dark;
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --subtle: #f3f4f6;
+    --text: #232326;
+    --muted: #62616a;
+    --line: #dfe2e6;
+    --primary: #5b4acb;
+    --primary-hover: #4c3bb7;
+    --on-primary: #ffffff;
+    --accent: #5841bd;
+    --selected: #f1eefc;
+    --danger: #a72e41;
+    --danger-bg: #fff0f2;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{
+      --bg: #08080a;
+      --card: #111114;
+      --subtle: #18181c;
+      --text: #f5f5f5;
+      --muted: #a6a6a6;
+      --line: #2d2d34;
+      --primary: #b4a7ff;
+      --primary-hover: #c4b9ff;
+      --on-primary: #231d42;
+      --accent: #c2b4ff;
+      --selected: #211e30;
+      --danger: #ff98a5;
+      --danger-bg: #3d232a;
+    }}
+  }}
+  * {{ box-sizing: border-box }}
+  body {{
+    margin: 0;
+    min-height: 100dvh;
+    padding: 32px 16px;
+    font: 15px/1.5 Inter, system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: grid;
+    place-items: center;
+  }}
+  main {{
+    width: 100%;
+    max-width: 31rem;
+    padding: 28px;
+    border-radius: 16px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    overflow-wrap: anywhere;
+  }}
+  .brand {{
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }}
+  .brand-dot {{
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--primary);
+  }}
+  h1 {{ margin: 0 0 10px; font-size: 22px; line-height: 1.25; letter-spacing: -0.02em }}
+  p {{ margin: 0 0 14px; color: var(--muted); font-size: 14px }}
+  code {{
+    font: 12.5px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: var(--subtle);
+    color: var(--text);
+  }}
+  .meta {{
+    display: grid;
+    gap: 8px;
+    margin: 0 0 18px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--subtle);
+    font-size: 13px;
+  }}
+  .meta-row {{ display: grid; gap: 3px }}
+  .meta-label {{ color: var(--muted); font-size: 12px }}
+  details {{ font-size: 13px; color: var(--muted) }}
+  summary {{ cursor: pointer; user-select: none }}
+  fieldset.accounts {{
+    margin: 0 0 18px;
+    padding: 0;
+    border: 0;
+    display: grid;
+    gap: 8px;
+  }}
+  fieldset.accounts legend {{
+    padding: 0;
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }}
+  .account-choice {{
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    cursor: pointer;
+    transition: border-color .12s ease, background-color .12s ease;
+  }}
+  .account-choice:has(input:checked) {{
+    border-color: var(--primary);
+    background: var(--selected);
+  }}
+  .account-choice input {{
+    width: auto;
+    margin: 3px 0 0;
+    accent-color: var(--primary);
+  }}
+  .account-title {{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+  }}
+  .account-login {{ font-weight: 400; color: var(--muted); font-size: 13px }}
+  .account-desc {{ display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted) }}
+  .ai-badge {{
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--line));
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+    color: var(--accent);
+    font: 600 10px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace;
+    letter-spacing: 0.04em;
+  }}
+  .agent-hint {{ margin: -6px 0 16px; font-size: 12.5px }}
+  .agent-hint a {{ color: var(--accent); text-decoration: none; font-weight: 500 }}
+  .agent-hint a:hover {{ text-decoration: underline }}
+  .field {{ display: grid; gap: 5px; margin-bottom: 12px; font-size: 13.5px; font-weight: 500 }}
+  input:not([type=radio]) {{
+    width: 100%;
+    font: inherit;
+    padding: 9px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--text);
+  }}
+  .actions {{ display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px }}
+  button {{
+    font: 500 14px/1.2 inherit;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+  }}
+  button.primary {{
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
+  }}
+  button.primary:hover {{ background: var(--primary-hover) }}
+  [role=alert] {{
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: 13.5px;
+    font-weight: 500;
+  }}
+</style>
+<title>{title}</title>
+<main>
+  <div class="brand"><span class="brand-dot" aria-hidden="true"></span>Unidone OAuth</div>
+  <h1>{heading}</h1>
+  <p>{intro}{management} {footer_note}</p>
+  <div class="meta">
+    <div class="meta-row">
+      <span class="meta-label">{scope_label}</span>
+      <div><code>{scope}</code></div>
+    </div>
+    <div class="meta-row">
+      <span class="meta-label">{callback_label}</span>
+      <div><code>{callback}</code></div>
+    </div>
+    <details><summary>{client_label}</summary><code>{client}</code></details>
+  </div>
+  <form method="post">
+    {error}{fields}
+    <div class="actions">
+      {buttons}
+    </div>
+  </form>
+</main>
+</html>

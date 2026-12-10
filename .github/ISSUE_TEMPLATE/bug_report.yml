@@ -1,0 +1,46 @@
+name: Bug Report
+description: Report a bug in Unidone
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping test Unidone! Please do **not** report security vulnerabilities here — use [GitHub Private Vulnerability Reporting](https://github.com/goduni/unidone/security/advisories/new) instead.
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Self-hosted (Docker Compose)
+        - Self-hosted (release binary / custom)
+        - Local development build
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser / OS / Client
+      placeholder: "e.g. Firefox 135 on macOS, Chrome on Android PWA, Cursor MCP"
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots or logs (optional)
+      description: Remove any tokens, passwords, or private data before pasting.

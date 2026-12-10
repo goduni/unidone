@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["bun", "vite/client"],
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["scripts", "tests", "vite.config.ts", ".dependency-cruiser.mjs"]
+}

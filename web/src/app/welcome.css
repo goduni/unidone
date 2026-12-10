@@ -1,0 +1,387 @@
+.welcome {
+  container-type: inline-size;
+  min-width: 0;
+  padding: clamp(18px, 3.2vw, 50px) var(--gutter) 36px;
+}
+.guide-bar,
+.guide-mobile-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.guide-bar nav {
+  display: flex;
+  align-items: stretch;
+  gap: clamp(10px, 2.1vw, 34px);
+}
+.guide-bar nav a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 15px;
+  position: relative;
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: var(--type-control);
+  white-space: nowrap;
+}
+.guide-bar nav a span {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--control-edge);
+  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  font: 500 var(--type-micro)/1 var(--font-code);
+}
+.guide-bar nav a[aria-current] {
+  color: var(--text);
+}
+.guide-bar nav a[aria-current] span {
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.guide-bar nav a[aria-current]::after {
+  position: absolute;
+  content: "";
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+}
+.guide-bar nav a:hover,
+.guide-exit:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+.guide-exit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  align-self: flex-start;
+  min-height: 30px;
+  font-size: var(--type-meta);
+  border-radius: var(--radius-control);
+  color: var(--text-muted);
+}
+.guide-mobile-nav {
+  display: none;
+}
+.guide-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(265px, 0.88fr);
+  align-items: start;
+  gap: clamp(28px, 5vw, 88px);
+  row-gap: 16px;
+  max-width: 1150px;
+  padding-top: clamp(36px, 6vw, 88px);
+}
+.guide-main,
+.guide-console {
+  min-width: 0;
+}
+.guide-main h1 {
+  font-size: clamp(30px, 3.2vw, 52px);
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+  font-weight: 600;
+  max-width: 17ch;
+  margin: 0;
+  text-wrap: balance;
+}
+.guide-main h1:focus {
+  outline: none;
+}
+.guide-intro {
+  margin: 18px 0 28px;
+  max-width: 48ch;
+  line-height: 1.58;
+  color: var(--text-secondary);
+  font-size: clamp(15px, 1.22vw, 18px);
+}
+.guide-actions,
+.guide-success {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.guide-choose,
+.guide-instructions {
+  display: grid;
+  justify-items: start;
+  gap: 15px;
+}
+.guide-choose > .picker {
+  width: min(100%, 24rem);
+}
+.guide-choose > p,
+.guide-instructions > p {
+  margin: 0;
+  color: var(--text-secondary);
+  max-width: 46ch;
+  line-height: 1.6;
+}
+.guide-parent,
+.guide-instructions > a:not(.button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-size: var(--type-control);
+}
+.guide-parent {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.welcome .button,
+.welcome button:not(.picker-option) {
+  min-height: 36px;
+}
+.guide-follow {
+  grid-column: 2;
+  justify-self: end;
+}
+.guide-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.guide-option + .guide-option {
+  border-top: 1px solid var(--line);
+}
+.guide-option b,
+.guide-option small {
+  display: block;
+}
+.guide-option small {
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.guide-option svg {
+  flex: none;
+  color: var(--accent);
+}
+.guide-option:hover {
+  background: var(--surface-subtle);
+  text-decoration: none;
+}
+.guide-success {
+  align-items: flex-start;
+  color: var(--good);
+}
+.guide-success p {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  color: var(--text);
+}
+.guide-success a:not(.button) {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.guide-success > a {
+  flex-basis: auto;
+  margin-top: 5px;
+}
+.welcome-example,
+.guide-console {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+.welcome-example {
+  position: relative;
+  background-image: radial-gradient(var(--line) 0.8px, transparent 0.8px);
+  background-size: 14px 14px;
+  padding: 22px 24px 16px;
+}
+.welcome-example figcaption,
+.guide-console h2 {
+  font-size: var(--type-control);
+  font-weight: 600;
+  margin: 0;
+  color: var(--text);
+}
+.welcome-example ol {
+  margin: 23px 0 13px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+.welcome-example li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  isolation: isolate;
+  width: max-content;
+  max-width: 100%;
+  min-width: min(66%, 14rem);
+  padding: 9px 18px 9px 12px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  border-radius: var(--radius-control);
+}
+.welcome-example li:nth-child(2) {
+  margin-inline-start: 7%;
+}
+.welcome-example li:nth-child(3) {
+  margin-inline-start: 14%;
+}
+.welcome-example li + li::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  width: 12px;
+  height: calc(50% + 13px);
+  border-left: 1px solid var(--control-edge);
+  border-bottom: 1px solid var(--control-edge);
+  border-end-start-radius: 5px;
+}
+.welcome-node {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.welcome-example [data-current] {
+  border-color: var(--accent);
+}
+.welcome-example [data-current] .welcome-node {
+  border-radius: 6px;
+  color: var(--accent);
+  background: var(--selected);
+}
+.welcome-example li small,
+.welcome-example li b {
+  display: block;
+}
+.welcome-example small,
+.welcome-example-note,
+.guide-console footer small,
+.guide-console label {
+  font-size: var(--type-micro);
+  color: var(--text-muted);
+}
+.welcome-example li b {
+  font-size: var(--type-control);
+  font-weight: 600;
+}
+.welcome-example-note {
+  display: block;
+  text-align: end;
+}
+.guide-console header,
+.guide-console-body,
+.guide-console footer {
+  padding: 17px 20px;
+}
+.guide-console header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-bottom: 1px solid var(--line);
+  color: var(--accent);
+}
+.guide-console-body {
+  display: grid;
+  gap: 10px;
+}
+.guide-console footer output {
+  font-size: var(--type-meta);
+  color: var(--text-secondary);
+}
+.guide-console footer {
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--line);
+}
+.guide-console footer p {
+  margin: 5px 0 0;
+}
+.guide-console footer output {
+  display: block;
+  margin-top: 6px;
+}
+.guide-console textarea {
+  display: block;
+  width: 100%;
+  font-family: var(--font-code);
+  background: var(--canvas);
+  margin: 10px 0 0;
+  max-height: 16rem;
+  overflow: auto;
+  font-size: var(--type-micro);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.guide-method {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 0 9px;
+}
+.guide-method b {
+  font: 600 var(--type-meta)/1 var(--font-code);
+  color: var(--good);
+}
+.guide-console form:has(fieldset:empty) fieldset {
+  display: none;
+}
+@container (max-width:720px) {
+  .guide-bar {
+    display: none;
+  }
+  .guide-mobile-nav {
+    display: flex;
+    padding-block-end: 9px;
+  }
+  .guide-mobile-nav .picker {
+    flex: 1;
+    max-width: 17rem;
+  }
+  .guide-mobile-nav > a {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--type-meta);
+    white-space: nowrap;
+    min-height: 44px;
+  }
+  .guide-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+    padding-top: 26px;
+  }
+  .guide-follow {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .guide-intro {
+    margin: 12px 0 21px;
+  }
+  .welcome-example,
+  .guide-console {
+    width: min(100%, 32rem);
+  }
+}
+@media (max-width: 760px) {
+  .welcome {
+    padding: 6px 0 24px;
+  }
+}
+@media (pointer: coarse) {
+  .welcome :is(button, .button, .picker-control input[role="combobox"]) {
+    min-height: 44px;
+  }
+}

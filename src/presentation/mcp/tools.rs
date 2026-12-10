@@ -1,0 +1,285 @@
+use crate::presentation::problem::Problem;
+mod boards;
+mod catalog;
+mod comments;
+mod files;
+mod labels;
+mod members;
+mod notifications;
+mod projects;
+mod spaces;
+use super::{input, output};
+use crate::TaskError;
+use crate::application::{
+    TrackerStores,
+    oauth::{MANAGE, McpAccess, SCOPE},
+    projects::{ProjectAccess, ProjectFailure},
+    spaces::SpaceAccess,
+    tasks::{CreateTask, SEARCH_PAGE_SIZE, TaskKey, TaskSearch, TaskView},
+};
+use rmcp::{Json, handler::server::wrapper::Parameters, model::MetaObject, tool, tool_router};
+use serde_json::json;
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub(super) struct Tracker {
+    stores: TrackerStores,
+    actor: Uuid,
+    access_level: McpAccess,
+}
+
+#[tool_router]
+#[expect(
+    clippy::multiple_inherent_impl,
+    reason = "rmcp discovers each group of tools on a separate router impl"
+)]
+impl Tracker {
+    pub(super) const fn new(stores: TrackerStores, actor: Uuid, access_level: McpAccess) -> Self {
+        Self {
+            stores,
+            actor,
+            access_level,
+        }
+    }
+    const fn scope(&self, space: Uuid) -> SpaceAccess {
+        SpaceAccess {
+            actor: self.actor,
+            space,
+        }
+    }
+
+    async fn project(&self, space: Uuid, key: &str) -> Result<ProjectAccess, ProjectFailure> {
+        self.stores.projects.by_key(self.scope(space), key).await
+    }
+
+    async fn task(&self, space: Uuid, key: &str) -> Result<(ProjectAccess, TaskView), Problem> {
+        let TaskKey { project, number } = TaskKey::parse(key, "task_key")?;
+        let access = self.project(space, project).await?;
+        let task = self.stores.tasks.by_number(access, number).await?;
+        Ok((access, task))
+    }
+
+    async fn parent(
+        &self,
+        access: ProjectAccess,
+        project_key: &str,
+        parent: Option<&str>,
+    ) -> Result<Option<Uuid>, Problem> {
+        let Some(key) = parent else { return Ok(None) };
+        let TaskKey { project, number } = TaskKey::parse(key, "parent_task_key")?;
+        if !project.eq_ignore_ascii_case(project_key.trim()) {
+            return Err(Problem::invalid(
+                "parent_project_mismatch",
+                "parent_task_key",
+                "Choose a parent task in the selected project.",
+            ));
+        }
+        let task = self
+            .stores
+            .tasks
+            .by_number(access, number)
+            .await
+            .map_err(parent_error)?;
+        Ok(Some(task.id))
+    }
+
+    #[tool(
+        meta = protection(),
+        description = "List spaces accessible to the token owner.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_spaces(&self) -> Result<Json<output::Spaces>, Problem> {
+        let rows = self.stores.spaces.list(self.actor).await?;
+        Ok(Json(output::Spaces {
+            spaces: rows
+                .into_iter()
+                .map(|space| output::SpaceInfo {
+                    space_id: space.id,
+                    name: space.name,
+                    role: space.role,
+                })
+                .collect(),
+        }))
+    }
+
+    #[tool(
+        meta = protection(),
+        description = "List visible projects in a space with their keys, roles and archive status.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_projects(
+        &self,
+        Parameters(input): Parameters<input::Space>,
+    ) -> Result<Json<output::Projects>, Problem> {
+        let rows = self
+            .stores
+            .projects
+            .list(self.scope(input.space_id))
+            .await?;
+        Ok(Json(output::Projects {
+            projects: rows.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    #[tool(
+        meta = protection(),
+        description = "Get effective project role, archive status, permissions by tool name, boards and ordered columns. Use a column ID to create or move a task. A completion column closes its tasks.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_project_context(
+        &self,
+        Parameters(input): Parameters<input::ProjectLookup>,
+    ) -> Result<Json<output::Context>, Problem> {
+        let access = self.project(input.space_id, &input.project_key).await?;
+        let boards = self.stores.boards.boards(access).await?;
+        let labels = self.stores.projects.labels(access).await?;
+        let visible = self.stores.projects.get(access).await?;
+        output::Context::new(&visible, &boards, labels)
+            .map(Json)
+            .map_err(Problem::from)
+    }
+
+    #[tool(
+        meta = protection(),
+        description = "List project participants, optionally matching a name or login. Assign tasks with the active member’s user_id.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_project_members(
+        &self,
+        Parameters(input): Parameters<input::Members>,
+    ) -> Result<Json<output::Members>, Problem> {
+        let access = self.project(input.space_id, &input.project_key).await?;
+        let rows = self
+            .stores
+            .projects
+            .members(access, input.query.as_deref())
+            .await?;
+        Ok(Json(output::Members {
+            members: rows.into_iter().map(Into::into).collect(),
+        }))
+    }
+
+    #[tool(
+        meta = protection(),
+        description = "Find tasks in a project using text and optional filters. Returns summaries ordered by task number.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search_tasks(
+        &self,
+        Parameters(input): Parameters<input::Search>,
+    ) -> Result<Json<output::Page>, Problem> {
+        let access = self.project(input.space_id, &input.project_key).await?;
+        let parent_id = self
+            .parent(access, &input.project_key, input.parent_task_key.as_deref())
+            .await?;
+        let filter = TaskSearch {
+            query: input.query,
+            assignee_id: input.assignee_id,
+            is_complete: input.is_complete,
+            column_id: input.column_id,
+            parent_id,
+            priority: input.priority,
+            label_id: input.label_id,
+            after_number: input.cursor.unwrap_or_default(),
+        };
+        let mut page = self.stores.tasks.search(access, filter).await?;
+        let limit = usize::from(SEARCH_PAGE_SIZE);
+        let more = page.len() > limit;
+        page.truncate(limit);
+        let next_cursor = page.last().filter(|_| more).map(|task| task.number);
+        Ok(Json(output::Page {
+            tasks: page.into_iter().map(Into::into).collect(),
+            next_cursor,
+        }))
+    }
+
+    #[tool(
+        meta = protection(),
+        name = "get_task",
+        description = "Read one task by its key, for example WEB-42.",
+        annotations(read_only_hint = true)
+    )]
+    async fn read_task(
+        &self,
+        Parameters(input): Parameters<input::TaskLookup>,
+    ) -> Result<Json<output::Task>, Problem> {
+        let (_, task) = self.task(input.space_id, &input.task_key).await?;
+        Ok(Json(task.into()))
+    }
+
+    #[tool(
+        meta = protection(),
+        description = "Create a task in a project column, optionally with a parent and an assignee.",
+        annotations(destructive_hint = false)
+    )]
+    async fn create_task(
+        &self,
+        Parameters(input): Parameters<input::Create>,
+    ) -> Result<Json<output::Task>, Problem> {
+        let access = self.project(input.space_id, &input.project_key).await?;
+        let parent_id = self
+            .parent(access, &input.project_key, input.parent_task_key.as_deref())
+            .await?;
+        let task = self
+            .stores
+            .tasks
+            .create(
+                access,
+                CreateTask {
+                    title: input.title,
+                    due_at: input.due_at,
+                    description: input.description,
+                    expected_board_id: None,
+                    column_id: input.column_id,
+                    parent_id,
+                    assignee_id: input.assignee_id,
+                    priority: input.priority,
+                    label_ids: input.label_ids,
+                },
+            )
+            .await?;
+        Ok(Json(task.into()))
+    }
+
+    #[tool(
+        meta = protection(),
+        name = "update_task",
+        description = "Edit a task by key. Set column_id to move it within its board, including completion or reopening. Omitted fields are preserved."
+    )]
+    async fn edit_task(
+        &self,
+        Parameters(input): Parameters<input::Update>,
+    ) -> Result<Json<output::Task>, Problem> {
+        let (access, task) = self.task(input.space_id, &input.task_key).await?;
+        let updated = self
+            .stores
+            .tasks
+            .edit(access, task.id, input.changes.into_command())
+            .await?;
+        Ok(Json(updated.into()))
+    }
+}
+
+fn protection() -> MetaObject {
+    schemes(&[SCOPE])
+}
+fn extended_protection() -> MetaObject {
+    schemes(&[SCOPE, MANAGE])
+}
+fn schemes(scopes: &[&str]) -> MetaObject {
+    let mut meta = MetaObject::new();
+    let _ = meta.insert(
+        String::from("securitySchemes"),
+        json!([{"type":"oauth2","scopes":scopes}]),
+    );
+    meta
+}
+
+fn parent_error(failure: ProjectFailure) -> Problem {
+    if matches!(failure, ProjectFailure::TaskUnavailable) {
+        Problem::from(ProjectFailure::Task(TaskError::UnknownParent))
+            .with("field", "parent_task_key")
+    } else {
+        failure.into()
+    }
+}

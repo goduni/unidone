@@ -1,0 +1,4 @@
+MCP, OpenAI, Codex, Claude, Claude Code, DeepSeek, Gemini, Cursor, OpenCode and GitHub Copilot marks: https://github.com/lobehub/lobe-icons/tree/master/packages/static-svg/icons (LICENSE-LobeHub.txt).
+Oh My Pi: https://github.com/can1357/oh-my-pi/blob/main/packages/collab-web/public/favicon.svg (LICENSE-omp.txt).
+Pi: https://docs.pi.dev/favicon.svg and https://github.com/earendil-works/pi (LICENSE-pi.txt).
+Product names and trademarks belong to their respective owners.

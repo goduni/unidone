@@ -1,0 +1,84 @@
+use super::{
+    AcceptedInvite, AccountSummary, InvitePreview, IssueBotToken, IssuedInvite,
+    IssuedServiceAccount, LoginAvailability, PersonalToken, RegistrationInvite, RegistrationMode,
+    ServiceAccount, ValidatedInvite, ValidatedServiceAccount, error::AuthError,
+};
+use crate::{User, domain::locale::Locale};
+use async_trait::async_trait;
+use uuid::Uuid;
+
+pub(crate) struct InsertAccount<'invite> {
+    pub mode: RegistrationMode,
+    pub invite_code: Option<&'invite str>,
+    pub locale: Locale,
+}
+
+#[async_trait]
+pub(crate) trait Accounts: Send + Sync {
+    async fn has_users(&self) -> Result<bool, AuthError>;
+    async fn list_invites(
+        &self,
+        actor: Uuid,
+        space_id: Option<Uuid>,
+    ) -> Result<Vec<RegistrationInvite>, AuthError>;
+    async fn create_invite(
+        &self,
+        actor: Uuid,
+        invite: ValidatedInvite,
+    ) -> Result<IssuedInvite, AuthError>;
+    async fn revoke_invite(&self, actor: Uuid, invite: Uuid) -> Result<(), AuthError>;
+    async fn preview_invite(&self, code: &str) -> Result<InvitePreview, AuthError>;
+    async fn accept_invite(&self, actor: Uuid, code: &str) -> Result<AcceptedInvite, AuthError>;
+    async fn list_bots(&self, actor: Uuid) -> Result<Vec<ServiceAccount>, AuthError>;
+    async fn check_bot_login(
+        &self,
+        actor: Uuid,
+        login: &str,
+    ) -> Result<LoginAvailability, AuthError>;
+    async fn create_bot(
+        &self,
+        actor: Uuid,
+        bot: ValidatedServiceAccount,
+    ) -> Result<IssuedServiceAccount, AuthError>;
+    async fn rename_bot(
+        &self,
+        actor: Uuid,
+        bot: Uuid,
+        name: &str,
+    ) -> Result<ServiceAccount, AuthError>;
+    async fn issue_bot_token(
+        &self,
+        actor: Uuid,
+        request: IssueBotToken<'_>,
+    ) -> Result<(Uuid, String), AuthError>;
+    async fn revoke_bot(&self, actor: Uuid, bot: Uuid) -> Result<(), AuthError>;
+    async fn tokens(&self, user: Uuid) -> Result<Vec<PersonalToken>, AuthError>;
+    async fn update_profile(
+        &self,
+        user: Uuid,
+        name: Option<&str>,
+        locale: Option<Locale>,
+    ) -> Result<AccountSummary, AuthError>;
+    async fn replace_password(
+        &self,
+        user: &User,
+        hash: &str,
+        session: &str,
+    ) -> Result<(), AuthError>;
+    async fn issue_token(&self, user: Uuid, name: &str) -> Result<(Uuid, String), AuthError>;
+    async fn revoke_token(&self, user: Uuid, token: Uuid) -> Result<(), AuthError>;
+    async fn token_actor(&self, token: &str) -> Result<Option<Uuid>, AuthError>;
+    async fn insert(&self, user: &User, options: InsertAccount<'_>) -> Result<(), AuthError>;
+    async fn by_login(&self, login: &str) -> Result<Option<User>, AuthError>;
+    /// Rechecks the credentials and active flag, records activity and opens a session atomically.
+    async fn start_session(&self, user: &User) -> Result<(AccountSummary, String), AuthError>;
+    async fn end_session(&self, token: &str, endpoints: &[String]) -> Result<(), AuthError>;
+    /// Resolves a live session for an active user.
+    async fn by_session(&self, token: &str) -> Result<Option<AccountSummary>, AuthError>;
+}
+
+#[async_trait]
+pub(crate) trait Passwords: Send + Sync {
+    async fn hash(&self, password: String) -> Result<String, AuthError>;
+    async fn verify(&self, password: String, hash: Option<String>) -> Result<bool, AuthError>;
+}

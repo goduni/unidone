@@ -1,0 +1,41 @@
+use crate::application::shutdown::Shutdown;
+use sqlx::PgPool;
+use std::time::Duration;
+
+pub(super) const AUTHENTICATE: &str = "WITH valid AS (
+    SELECT u.id,u.name,u.login,u.avatar_url,u.locale FROM sessions s JOIN users u ON u.id=s.user_id
+    WHERE s.token_hash=$1 AND s.expires_at>statement_timestamp() AND u.is_active AND NOT u.is_bot
+), activity AS (
+    UPDATE users u SET last_seen_at=greatest(u.created_at,statement_timestamp()),
+        updated_at=greatest(u.updated_at,u.created_at,statement_timestamp())
+    FROM valid WHERE u.id=valid.id AND u.is_active AND
+        (u.last_seen_at IS NULL OR u.last_seen_at <= statement_timestamp()-interval '5 minutes')
+) SELECT * FROM valid";
+
+pub(super) async fn cleanup(pool: PgPool, mut shutdown: Shutdown) {
+    while !pool.is_closed() && !shutdown.is_triggered() {
+        if expire_batch(&pool).await {
+            continue;
+        }
+        if shutdown.sleep(Duration::from_hours(1)).await {
+            break;
+        }
+    }
+}
+
+async fn expire_batch(pool: &PgPool) -> bool {
+    match sqlx::query_scalar::<_, bool>(EXPIRE).fetch_one(pool).await {
+        Ok(more) => more,
+        Err(error) => {
+            tracing::error!(error = %error, "failed to expire sessions and OAuth grants");
+            false
+        }
+    }
+}
+
+const EXPIRE:&str="WITH expired_grants AS (DELETE FROM oauth_grants WHERE id IN (
+            SELECT id FROM oauth_grants WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING id), expired_sessions AS (
+            DELETE FROM sessions WHERE id IN (
+            SELECT id FROM sessions WHERE expires_at<=now()
+            ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING id)
+            SELECT (SELECT count(*) FROM expired_sessions)=1000 OR (SELECT count(*) FROM expired_grants)=1000";
