@@ -29,7 +29,7 @@ import { useBoardDrag } from "./board-drag";
 import { api } from "../../shared/http";
 import { Result, useRead } from "../../shared/read";
 import type { ReactNode } from "react";
-import { ColumnDraft, CreateTask } from "./create";
+import { ColumnDraft, CreateTask, EmptyBoardSetup } from "./create";
 import {
   boardTask,
   member,
@@ -661,8 +661,8 @@ export function BoardTasks({
                   >
                     <small>
                       {tr(
-                        "Колонок на доске: {count}",
-                        "Columns on board: {count}",
+                        "Статусов (колонок) на доске: {count}",
+                        "Statuses (columns) on board: {count}",
                         { count: columns.length },
                       )}
                     </small>
@@ -674,15 +674,22 @@ export function BoardTasks({
                   </Disclosure>
                 </Dialog>
               )}
-              {columns.length === 0 && !columnActions && (
+              {!calendarView && columns.length === 0 && !columnActions && (
                 <div className="board-empty">
                   <Feedback kind="empty">
                     {tr(
-                      "На этой доске ещё нет колонок.",
-                      "This board has no columns yet.",
+                      "На этой доске пока нет колонок (статусов задач). Обратитесь к администратору проекта, чтобы их добавить.",
+                      "This board has no columns (task statuses) yet. Ask a project administrator to add them.",
                     )}
                   </Feedback>
                 </div>
+              )}
+              {!calendarView && columns.length === 0 && columnActions && (
+                <EmptyBoardSetup
+                  create={columnActions.create}
+                  committed={data.reload}
+                  saved={setCreatedColumn}
+                />
               )}
               {hideEmpty &&
                 columns.length > 0 &&
@@ -741,7 +748,7 @@ export function BoardTasks({
                   writable={writable}
                   reload={data.reload}
                 />
-              ) : (
+              ) : columns.length > 0 ? (
                 // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Native card and column drags finish in this region; keyboard menus provide full access.
                 <section
                   ref={drag.board}
@@ -831,8 +838,8 @@ export function BoardTasks({
                               size={14}
                               className="col-settings"
                               label={tr(
-                                "Настройки колонки {name}",
-                                "Column settings for {name}",
+                                "Настройки статуса {name}",
+                                "Status settings for {name}",
                                 { name: c.name },
                               )}
                               aria-haspopup="dialog"
@@ -1066,7 +1073,7 @@ export function BoardTasks({
                     />
                   )}
                 </section>
-              )}
+              ) : null}
               {activeSettingsColumn &&
                 current &&
                 renderColumnSettings?.(

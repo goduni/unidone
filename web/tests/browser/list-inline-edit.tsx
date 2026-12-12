@@ -11,7 +11,10 @@ const roBoardPath = roProject + "/boards/first";
 const board = {
   id: "first",
   name: "План",
-  columns: [{ id: "open", name: "В работе", position: 0, is_complete: false }],
+  columns: [
+    { id: "open", name: "В работе", position: 0, is_complete: false },
+    { id: "done", name: "Готово", position: 1, is_complete: true },
+  ],
 };
 
 const people = [
@@ -143,6 +146,10 @@ browser.fetch = async (url, init) => {
     if ("assignee_id" in body)
       task.assignee_id = body.assignee_id as string | null;
     if ("due_at" in body) task.due_at = body.due_at as string | null;
+    if ("column_id" in body) {
+      task.column_id = body.column_id as string;
+      task.is_complete = body.column_id === "done";
+    }
     return Response.json(task);
   }
   if (
@@ -451,7 +458,37 @@ async function check() {
     "member board switcher did not close",
   );
 
-  // 4. Observer (read-only) project must not render interactive row cell editors
+  // 4. Inline status change from list row
+  const statusBtn = await waitFor(
+    () =>
+      document.querySelector<HTMLButtonElement>(
+        '.task-status-cell button.row-cell-trigger[aria-label^="Статус задачи DS-1"]',
+      ),
+    "missing status trigger in list row",
+  );
+  statusBtn.click();
+  const doneOption = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          '.row-editor-menu [role="option"]',
+        ),
+      ].find((el) => el.textContent?.includes("Готово")),
+    "missing Готово status option",
+  );
+  doneOption.click();
+  await waitFor(
+    () =>
+      !document.querySelector(".row-editor-menu") &&
+      patches.length === 7 &&
+      patches[6]?.column_id === "done" &&
+      document.querySelector(
+        '.task-status-cell button.row-cell-trigger[aria-label="Статус задачи DS-1: Готово"]',
+      ) !== null,
+    "inline status move did not update task row",
+  );
+
+  // 5. Observer (read-only) project must not render interactive row cell editors
   const roLink = await waitFor(
     () =>
       document.querySelector<HTMLAnchorElement>(

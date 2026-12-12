@@ -13,7 +13,16 @@ const board = {
     { id: "initial", name: "Черновик", position: 0, is_complete: false },
   ],
 };
-const extraBoards = Array.from({ length: 10 }, (_, index) => ({
+const extraBoards: {
+  id: string;
+  name: string;
+  columns: {
+    id: string;
+    name: string;
+    position: number;
+    is_complete: boolean;
+  }[];
+}[] = Array.from({ length: 10 }, (_, index) => ({
   id: "extra-" + (index + 1),
   name: "Доска " + (index + 1),
   columns: [],
@@ -91,6 +100,24 @@ browser.fetch = (url, init) => {
   if (url === "/api" + project + "/boards")
     return Promise.resolve(Response.json(allBoards));
   for (const entry of allBoards) {
+    if (
+      entry.id !== board.id &&
+      url === "/api" + project + "/boards/" + entry.id + "/columns" &&
+      init?.method === "POST"
+    ) {
+      const body = JSON.parse(String(init.body)) as {
+        name: string;
+        is_complete?: boolean;
+      };
+      const id = entry.id + "-col-" + (entry.columns.length + 1);
+      entry.columns.push({
+        id,
+        name: body.name,
+        position: entry.columns.length,
+        is_complete: Boolean(body.is_complete),
+      });
+      return Promise.resolve(Response.json({ id }, { status: 201 }));
+    }
     if (url === "/api" + project + "/boards/" + entry.id)
       return Promise.resolve(Response.json(entry));
     if (
@@ -183,7 +210,7 @@ async function check() {
     "missing actions after rename",
   );
   [...actions.querySelectorAll("button")]
-    .find((button) => button.textContent.trim() === "Настройки колонок")!
+    .find((button) => button.textContent.trim() === "Колонки и статусы")!
     .click();
   await waitFor(
     () => document.querySelector("dialog[open]"),
@@ -193,9 +220,9 @@ async function check() {
     ...document.querySelectorAll<HTMLElement>("dialog summary"),
   ];
   const columns = summaries()
-    .filter((s) => s.textContent.includes("настройки колонки"))
+    .filter((s) => s.textContent.includes("настройки статуса"))
     .map((s) => s.textContent);
-  if (columns.join() !== "На проверке · настройки колонки")
+  if (columns.join() !== "На проверке · настройки статуса")
     throw Error(
       "Settings show " + columns.join() + " while the board shows На проверке",
     );
@@ -223,7 +250,7 @@ async function check() {
       () =>
         document.querySelector<HTMLButtonElement>(
           (view === "board" ? ".kanban" : ".task-list") +
-            ' > :last-child button[aria-label="Добавить колонку"]',
+            ' > :last-child button[aria-label="Добавить статус"]',
         ),
       "Missing create placeholder after the last column in " + view,
     );
@@ -274,7 +301,7 @@ async function check() {
     const cancel = await waitFor(
       () =>
         placeholder.querySelector<HTMLButtonElement>(
-          '[aria-label="Отменить создание колонки"]',
+          '[aria-label="Отменить создание статуса"]',
         ),
       "cancel action must appear inside the placeholder",
     );
@@ -285,7 +312,7 @@ async function check() {
     const reopened = await waitFor(
       () =>
         placeholder.querySelector<HTMLButtonElement>(
-          'button[aria-label="Добавить колонку"]',
+          'button[aria-label="Добавить статус"]',
         ),
       "cancel did not restore the placeholder",
     );
@@ -343,7 +370,7 @@ async function check() {
     const colSettingsBtn = await waitFor(
       () =>
         document.querySelector<HTMLButtonElement>(
-          `button[aria-label="Настройки колонки ${title}"]`,
+          `button[aria-label="Настройки статуса ${title}"]`,
         ),
       "direct column settings button missing in " + view,
     );
@@ -476,6 +503,33 @@ async function check() {
       )?.value === "Релиз",
     "did not navigate to newly created board",
   );
+  // Empty newly created board shows status onboarding card with 1-click default preset
+  const presetBtn = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          ".board-setup-card button",
+        ),
+      ].find((btn) => btn.textContent?.includes("Создать базовые статусы")),
+    "empty board missing status onboarding preset button",
+  );
+  presetBtn.click();
+  await waitFor(() => {
+    const labels = [...document.querySelectorAll(".column-label")].map((el) =>
+      el.textContent?.trim(),
+    );
+    return (
+      labels.includes("К выполнению") &&
+      labels.includes("В работе") &&
+      labels.includes("Готово")
+    );
+  }, "default statuses were not created on empty board");
+  const newBoard = allBoards.find((b) => b.id === expectedBoardId);
+  if (
+    !newBoard?.columns.some((c) => c.name === "Готово" && c.is_complete) ||
+    newBoard.columns.length !== 3
+  )
+    throw Error("default preset columns mismatch");
   return "ok";
 }
 void check().then(

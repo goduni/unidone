@@ -481,7 +481,7 @@ export function ProjectSearch({
                   ]}
                 />
                 <Picker
-                  label={tr("Колонка", "Column")}
+                  label={tr("Статус", "Status")}
                   value={col}
                   onChange={setCol}
                   options={[

@@ -63,7 +63,10 @@ export function TaskEditor({
             "none") as TaskPriority,
           due = String(f.get("due"));
         const column = columns.find((c) => c.value === column_id);
-        if (!column) throw Error(tr("Выберите колонку.", "Select a column."));
+        if (!column)
+          throw Error(
+            tr("Выберите статус (колонку).", "Select a status (column)."),
+          );
         return object({ id: str })(
           await write("/api" + projectPath + "/tasks", "POST", {
             title,
@@ -81,7 +84,7 @@ export function TaskEditor({
     >
       <TaskTextFields title="" description="" />
       <Picker
-        label={tr("Доска и колонка", "Board & column")}
+        label={tr("Доска и статус", "Board & status")}
         name="column"
         required
         searchable

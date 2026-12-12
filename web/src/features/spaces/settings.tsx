@@ -444,7 +444,7 @@ export function BoardSettings({
         {board.columns.length > 0 && (
           <Button variant="quiet" onClick={() => open("columns")}>
             <Icon name="gear" size={15} />{" "}
-            {tr("Настройки колонок", "Column settings")}
+            {tr("Колонки и статусы", "Columns & statuses")}
           </Button>
         )}
         <Button variant="danger" onClick={() => open("delete")}>
@@ -473,7 +473,7 @@ export function BoardSettings({
       )}
       {action === "columns" && (
         <Dialog
-          title={tr("Настройки колонок", "Column settings")}
+          title={tr("Колонки и статусы", "Columns & statuses")}
           close={() => setAction(null)}
         >
           <ColumnSettings board={board} path={path} reload={reload} />
@@ -613,16 +613,16 @@ function ColumnEditor({
 
       <label
         htmlFor={switchId}
-        aria-label={tr("Завершающая колонка", "Completion column")}
+        aria-label={tr("Завершающий статус", "Completion status")}
         className="column-switch-card"
         data-checked={checked || undefined}
       >
         <span className="column-switch-copy">
-          <b>{tr("Завершающая колонка", "Completion column")}</b>
+          <b>{tr("Завершающий статус", "Completion status")}</b>
           <small>
             {tr(
-              "Задачи здесь считаются закрытыми и исчезают из «Сроков»",
-              "Tasks here count as completed and leave Deadlines",
+              "Задачи в этой колонке считаются закрытыми и исчезают из «Сроков»",
+              "Tasks in this column count as completed and leave Deadlines",
             )}
           </small>
         </span>
@@ -710,10 +710,10 @@ export function ColumnSettingsDialog({
   if (confirmDelete) {
     return (
       <FormDialog
-        title={tr("Удалить колонку «{name}»?", "Delete column “{name}”?", {
+        title={tr("Удалить статус «{name}»?", "Delete status “{name}”?", {
           name: column.name,
         })}
-        label={tr("Удалить колонку", "Delete column")}
+        label={tr("Удалить статус", "Delete status")}
         danger
         close={() => setConfirmDelete(false)}
         committed={reload}
@@ -722,15 +722,21 @@ export function ColumnSettingsDialog({
       >
         <p>
           {tr(
-            "Колонка будет удалена навсегда. Если в ней есть задачи, сначала переместите их в другую колонку.",
-            "The column will be permanently deleted. If it contains tasks, move them to another column first.",
+            "Статус (колонка) будет удалён навсегда. Если в нём есть задачи, сначала перенесите их в другой статус.",
+            "This status column will be permanently deleted. If it contains tasks, move them to another status first.",
           )}
         </p>
       </FormDialog>
     );
   }
   return (
-    <Dialog title={tr("Настройки колонки", "Column settings")} close={finish}>
+    <Dialog title={tr("Настройки статуса", "Status settings")} close={finish}>
+      <p className="column-settings-hint">
+        {tr(
+          "Колонка доски задаёт статус задач в ней.",
+          "This board column defines the status of tasks inside it.",
+        )}
+      </p>
       <ColumnEditor
         column={column}
         columnsCount={board.columns.length}
@@ -759,10 +765,16 @@ function ColumnSettings({
     : null;
   return (
     <>
+      <p className="column-settings-hint">
+        {tr(
+          "Каждая колонка на доске задаёт статус задачи. Перетаскивайте карточки между колонками, чтобы менять статус.",
+          "Each column on the board defines a task status. Move cards between columns to change their status.",
+        )}
+      </p>
       {board.columns.map((c) => (
         <Disclosure
           key={c.id}
-          label={tr("{name} · настройки колонки", "{name} · column settings", {
+          label={tr("{name} · настройки статуса", "{name} · status settings", {
             name: c.name,
           })}
           icon="board"
@@ -778,10 +790,10 @@ function ColumnSettings({
       ))}
       {selected && (
         <FormDialog
-          title={tr("Удалить колонку «{name}»?", "Delete column “{name}”?", {
+          title={tr("Удалить статус «{name}»?", "Delete status “{name}”?", {
             name: selected.name,
           })}
-          label={tr("Удалить колонку", "Delete column")}
+          label={tr("Удалить статус", "Delete status")}
           danger
           close={() => setDeleting(null)}
           committed={reload}
@@ -791,8 +803,8 @@ function ColumnSettings({
         >
           <p>
             {tr(
-              "Колонка будет удалена навсегда. Если в ней есть задачи, сначала переместите их в другую колонку.",
-              "The column will be permanently deleted. If it contains tasks, move them to another column first.",
+              "Статус (колонка) будет удалён навсегда. Если в нём есть задачи, сначала перенесите их в другой статус.",
+              "This status column will be permanently deleted. If it contains tasks, move them to another status first.",
             )}
           </p>
         </FormDialog>

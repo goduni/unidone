@@ -103,7 +103,7 @@ async function check() {
   )
     throw Error("Incorrect reset");
   const column = form.querySelector<HTMLInputElement>(
-    '[aria-label="Доска и колонка"]',
+    '[aria-label="Доска и статус"]',
   )!;
   column.focus();
   column.click();

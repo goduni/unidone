@@ -384,6 +384,7 @@
   .task-list .row-person > span:not(.avatar),
   .task-list .row-person .row-person-name,
   .task-list .task-check,
+  .task-list .task-status-cell,
   .task-list .task-discussion {
     display: none;
   }

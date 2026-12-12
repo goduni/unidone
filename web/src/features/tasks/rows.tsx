@@ -5,7 +5,14 @@ import { useState, type DragEventHandler } from "react";
 import { ActionForm } from "../../shared/forms";
 import { useTr } from "../../shared/i18n";
 import { priorityLabel, type TaskPriority } from "../../shared/labels";
-import { Avatar, Dialog, Icon, IconButton, shortDate } from "../../shared/ui";
+import {
+  Avatar,
+  Dialog,
+  Icon,
+  IconButton,
+  StatusMark,
+  shortDate,
+} from "../../shared/ui";
 import { TaskDeadline } from "./deadline";
 import { LabelChips, PriorityBadge } from "./badges";
 import { RowChoiceEditor, RowDeadlineEditor } from "./row-editors";
@@ -139,6 +146,15 @@ export function TaskRow({
   const deadlineContent = (
     <TaskDeadline item={currentItem} now={now} view="list" />
   );
+  const sortedColumns = columns.toSorted((a, b) => a.position - b.position);
+  const colIndex = Math.max(
+    0,
+    sortedColumns.findIndex((c) => c.id === item.column_id),
+  );
+  const statusName =
+    sortedColumns[colIndex]?.name ??
+    (item.is_complete ? tr("Завершена", "Completed") : tr("Открыта", "Open"));
+  const statusMark = <StatusMark index={colIndex} done={item.is_complete} />;
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Native drag and drop for reordering; keyboard move menu provides full access.
     <li
@@ -218,13 +234,35 @@ export function TaskRow({
               />
             </label>
           )}
-          <span className={"task-check" + (item.is_complete ? " checked" : "")}>
-            <span className="sr">
-              {item.is_complete
-                ? tr("Завершена", "Completed")
-                : tr("Открыта", "Open")}
-            </span>
-            {item.is_complete && <Icon name="check" size={11} />}
+          <span className="task-status-cell">
+            {writable && sortedColumns.length >= 1 ? (
+              <RowChoiceEditor
+                label={tr(
+                  "Статус задачи {ref}: {status}",
+                  "Status of {ref}: {status}",
+                  { ref: item.reference, status: statusName },
+                )}
+                title={tr(
+                  "{status} · изменить статус",
+                  "{status} · change status",
+                  { status: statusName },
+                )}
+                value={item.column_id}
+                options={columnChoices(sortedColumns)}
+                minWidth={210}
+                save={async (columnId) => {
+                  await moveTask(project, item.id, columnId);
+                  reload();
+                }}
+              >
+                {statusMark}
+              </RowChoiceEditor>
+            ) : (
+              <span className="task-status-static" title={statusName}>
+                {statusMark}
+                <span className="sr">{statusName}</span>
+              </span>
+            )}
           </span>
           <span className="task-key" title={item.reference}>
             {item.reference}
@@ -366,7 +404,7 @@ export function TaskRow({
             }}
           >
             <Picker
-              label={tr("Колонка", "Column")}
+              label={tr("Статус (колонка)", "Status (column)")}
               name="column"
               defaultValue={item.column_id}
               options={columnChoices(columns)}
