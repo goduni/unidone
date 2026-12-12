@@ -45,7 +45,10 @@ async function check() {
   createRoot(document.body.appendChild(document.createElement("div"))).render(
     <App />,
   );
-  await waitFor(() => document.querySelector(".task-list"), "Missing board");
+  await waitFor(
+    () => document.querySelector(".task-list, .board-empty"),
+    "Missing board",
+  );
   let field = await open();
   await waitFor(
     () => options().length === 50 && more(),

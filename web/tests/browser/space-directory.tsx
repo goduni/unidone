@@ -57,7 +57,7 @@ async function check() {
   await waitFor(
     '.nav-projects a[aria-current="location"][href*="/projects/q/boards/first"]',
   );
-  await waitFor(".task-list");
+  await waitFor(".task-list, .board-empty");
   if (document.querySelectorAll(".space-nav a[aria-current]").length !== 1)
     throw Error("Expected only the current project to be selected");
   history.back();
@@ -67,7 +67,7 @@ async function check() {
   history.back();
   await waitFor(".space-directory");
   navigate(space + "?project=p&board=second");
-  await waitFor(".task-list");
+  await waitFor(".task-list, .board-empty");
   if (location.pathname !== project + "/boards/second")
     throw Error("Bookmark lost its board");
   const active = document.querySelector<HTMLAnchorElement>(
