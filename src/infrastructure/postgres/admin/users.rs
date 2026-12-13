@@ -16,7 +16,7 @@ const FILTER_COUNTS_SQL: &str = "SELECT
     count(*) FILTER (WHERE is_bot)::bigint AS bots
 FROM users";
 
-const USER_ROW_SELECT: &str = "SELECT
+const USER_ROW_BY_ID_SQL: &str = "SELECT
     u.id,
     u.name,
     u.login,
@@ -32,7 +32,8 @@ const USER_ROW_SELECT: &str = "SELECT
         + CASE WHEN u.avatar_url LIKE '/api/avatars/%' THEN 1 ELSE 0 END)::bigint AS file_count,
     (SELECT COALESCE(SUM(a.size_bytes), 0)::bigint FROM task_attachments a WHERE a.uploaded_by = u.id) AS storage_bytes,
     (SELECT count(*)::bigint FROM space_members sm WHERE sm.user_id = u.id) AS spaces_count
-FROM users u";
+FROM users u
+WHERE u.id = $1";
 
 const LIST_USERS_SQL: &str = "SELECT
     u.id,
@@ -344,8 +345,7 @@ async fn load_user_row(
     tx: &mut Transaction<'_, Postgres>,
     target: Uuid,
 ) -> Result<AdminUserRow, AdminError> {
-    let sql = format!("{USER_ROW_SELECT} WHERE u.id = $1");
-    sqlx::query_as(&sql)
+    sqlx::query_as(USER_ROW_BY_ID_SQL)
         .bind(target)
         .fetch_optional(&mut **tx)
         .await
