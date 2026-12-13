@@ -45,6 +45,7 @@ pub(crate) struct AccountSummary {
     pub is_admin: bool,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum AccountRole {
     Standard,
     Admin,

@@ -78,6 +78,12 @@ struct ResetRecord<'token> {
 }
 
 #[derive(FromRow)]
+struct ResetFlags {
+    active: bool,
+    bot: bool,
+}
+
+#[derive(FromRow)]
 struct LockedUser {
     id: Uuid,
     is_active: bool,
@@ -110,7 +116,7 @@ pub(super) async fn update(
     target: Uuid,
     patch: UserUpdate,
 ) -> Result<AdminUserRow, AdminError> {
-    if patch.is_active.is_none() && patch.is_admin.is_none() {
+    if patch.active.is_none() && patch.admin.is_none() {
         return Err(AdminError::EmptyUpdate);
     }
     let failure = AdminError::internal("update user account");
@@ -161,12 +167,11 @@ pub(super) async fn issue_password_reset(
     actor: Uuid,
     target: Uuid,
 ) -> Result<IssuedPasswordReset, AdminError> {
-    let eligible = check_reset_eligibility(pool, target).await?;
-    if !eligible {
+    if !check_reset_eligibility(pool, target).await? {
         return Err(AdminError::ResetUnavailable);
     }
     let token = generate_reset_token()?;
-    let expires_at = OffsetDateTime::now_utc() + Duration::hours(24);
+    let expires_at = reset_expiry()?;
     let record = ResetRecord {
         actor,
         target,
@@ -177,17 +182,24 @@ pub(super) async fn issue_password_reset(
     Ok(IssuedPasswordReset { token, expires_at })
 }
 
+fn reset_expiry() -> Result<OffsetDateTime, AdminError> {
+    OffsetDateTime::now_utc()
+        .checked_add(Duration::hours(24))
+        .ok_or_else(|| AdminError::Internal {
+            operation: "compute password reset expiry",
+            source: Box::new(std::io::Error::other("expiry timestamp overflow")),
+        })
+}
+
 async fn check_reset_eligibility(pool: &PgPool, target: Uuid) -> Result<bool, AdminError> {
-    let flags: Option<(bool, bool)> =
-        sqlx::query_as("SELECT is_active, is_bot FROM users WHERE id = $1")
+    let flags: Option<ResetFlags> =
+        sqlx::query_as("SELECT is_active AS active, is_bot AS bot FROM users WHERE id = $1")
             .bind(target)
             .fetch_optional(pool)
             .await
             .map_err(AdminError::internal("check password reset target"))?;
-    let Some((is_active, is_bot)) = flags else {
-        return Err(AdminError::UserNotFound);
-    };
-    Ok(is_active && !is_bot)
+    let target_flags = flags.ok_or(AdminError::UserNotFound)?;
+    Ok(target_flags.active && !target_flags.bot)
 }
 
 fn generate_reset_token() -> Result<String, AdminError> {
@@ -195,6 +207,8 @@ fn generate_reset_token() -> Result<String, AdminError> {
     getrandom::fill(&mut secret).map_err(AdminError::internal("generate password reset token"))?;
     Ok(URL_SAFE_NO_PAD.encode(secret))
 }
+
+const INSERT_RESET_TOKEN_SQL: &str = "INSERT INTO password_reset_tokens (user_id, created_by, token_hash, expires_at) VALUES ($1, $2, $3, $4)";
 
 async fn store_reset_token(pool: &PgPool, record: &ResetRecord<'_>) -> Result<(), AdminError> {
     let failure = AdminError::internal("store password reset token");
@@ -205,17 +219,14 @@ async fn store_reset_token(pool: &PgPool, record: &ResetRecord<'_>) -> Result<()
         .execute(&mut *tx)
         .await
         .map_err(&failure)?;
-    let _ = sqlx::query(
-        "INSERT INTO password_reset_tokens (user_id, created_by, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4)",
-    )
-    .bind(record.target)
-    .bind(record.actor)
-    .bind(digest.as_slice())
-    .bind(record.expires_at)
-    .execute(&mut *tx)
-    .await
-    .map_err(&failure)?;
+    let _ = sqlx::query(INSERT_RESET_TOKEN_SQL)
+        .bind(record.target)
+        .bind(record.actor)
+        .bind(digest.as_slice())
+        .bind(record.expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(&failure)?;
     tx.commit().await.map_err(failure)
 }
 
@@ -264,8 +275,8 @@ async fn apply_user_update(
         .find(|row| row.id == target)
         .ok_or(AdminError::UserNotFound)?;
     let next = NextFlags {
-        active: patch.is_active.unwrap_or(current.is_active),
-        admin: patch.is_admin.unwrap_or(current.is_admin),
+        active: patch.active.unwrap_or(current.is_active),
+        admin: patch.admin.unwrap_or(current.is_admin),
     };
     validate_user_transition(actor, current, next, &locked)?;
     persist_user_flags(tx, target, next).await
@@ -364,7 +375,7 @@ const fn filter_key(filter: UserFilter) -> &'static str {
 }
 
 fn search_pattern(query: Option<&str>) -> String {
-    let trimmed = query.map(str::trim).unwrap_or_default();
+    let trimmed = query.map_or("", str::trim);
     if trimmed.is_empty() {
         return String::new();
     }

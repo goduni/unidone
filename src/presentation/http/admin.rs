@@ -25,7 +25,8 @@ use uuid::Uuid;
 
 #[derive(Deserialize)]
 struct UsersQuery {
-    q: Option<String>,
+    #[serde(rename = "q")]
+    search: Option<String>,
     #[serde(default)]
     filter: UserFilter,
 }
@@ -60,7 +61,7 @@ async fn list_users(
     Query(query): Query<UsersQuery>,
 ) -> Result<Json<AdminUsersPage>, Problem> {
     let page = admin
-        .list_users(account.id, query.q.as_deref(), query.filter)
+        .list_users(account.id, query.search.as_deref(), query.filter)
         .await?;
     Ok(Json(page))
 }

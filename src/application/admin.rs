@@ -125,8 +125,10 @@ pub(crate) struct AdminUsersPage {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserUpdate {
-    pub is_active: Option<bool>,
-    pub is_admin: Option<bool>,
+    #[serde(rename = "is_active")]
+    pub active: Option<bool>,
+    #[serde(rename = "is_admin")]
+    pub admin: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]

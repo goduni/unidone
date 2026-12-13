@@ -58,13 +58,16 @@ pub async fn api_with_shutdown(database_url: &str, shutdown: watch::Receiver<boo
 
 struct ServerSettings {
     upload_limit: i64,
+    upload_limit_mib: i64,
     mode: RegistrationMode,
     limiter: AuthRateLimiter,
 }
 
 fn load_settings() -> io::Result<ServerSettings> {
+    let (upload_limit, upload_limit_mib) = attachment_upload_limit()?;
     Ok(ServerSettings {
-        upload_limit: attachment_upload_limit()?,
+        upload_limit,
+        upload_limit_mib,
         mode: RegistrationMode::from_env()?,
         limiter: AuthRateLimiter::from_env()?,
     })
@@ -194,10 +197,9 @@ impl ApiRuntime {
 }
 
 fn runtime_config(settings: &ServerSettings) -> RuntimeConfig {
-    const MIB: i64 = 1024 * 1024;
     RuntimeConfig {
         env_registration_mode: settings.mode,
-        upload_limit_mib: settings.upload_limit / MIB,
+        upload_limit_mib: settings.upload_limit_mib,
         telegram_configured: env::var("TELEGRAM_BOT_TOKEN")
             .is_ok_and(|token| !token.trim().is_empty()),
         vapid_file_configured: env::var("WEB_PUSH_PRIVATE_KEY_FILE")
@@ -282,18 +284,18 @@ fn authentication(
     ))
 }
 
-fn attachment_upload_limit() -> io::Result<i64> {
+fn attachment_upload_limit() -> io::Result<(i64, i64)> {
     const MIB: i64 = 1024 * 1024;
     let setting = match env::var("ATTACHMENT_UPLOAD_LIMIT_MIB") {
         Ok(setting) => setting,
-        Err(env::VarError::NotPresent) => return Ok(50 * MIB),
+        Err(env::VarError::NotPresent) => return Ok((50 * MIB, 50)),
         Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
     };
     setting
         .parse::<i64>()
         .ok()
         .filter(|limit| *limit > 0)
-        .and_then(|limit| limit.checked_mul(MIB))
+        .and_then(|limit| limit.checked_mul(MIB).map(|bytes| (bytes, limit)))
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
