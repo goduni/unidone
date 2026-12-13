@@ -291,14 +291,13 @@ fn authentication(
 
 fn attachment_upload_limit() -> io::Result<UploadLimit> {
     const MIB: i64 = 1024 * 1024;
+    const DEFAULT: UploadLimit = UploadLimit {
+        bytes: 50 * MIB,
+        mib: 50,
+    };
     let setting = match env::var("ATTACHMENT_UPLOAD_LIMIT_MIB") {
         Ok(setting) => setting,
-        Err(env::VarError::NotPresent) => {
-            return Ok(UploadLimit {
-                bytes: 50 * MIB,
-                mib: 50,
-            });
-        }
+        Err(env::VarError::NotPresent) => return Ok(DEFAULT),
         Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
     };
     setting
