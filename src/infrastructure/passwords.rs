@@ -47,6 +47,15 @@ fn hash_password(password: &str) -> Result<String, AuthError> {
         .map_err(AuthError::internal("hash password"))
 }
 
+pub(crate) async fn hash_random_unusable() -> Result<String, AuthError> {
+    let mut secret = [0_u8; 32];
+    getrandom::fill(&mut secret).map_err(AuthError::internal("generate placeholder secret"))?;
+    let encoded = hex::encode(secret);
+    spawn_blocking(move || hash_password(&encoded))
+        .await
+        .map_err(AuthError::internal("run password worker"))?
+}
+
 #[async_trait]
 impl Passwords for ArgonPasswords {
     async fn hash(&self, password: String) -> Result<String, AuthError> {

@@ -91,6 +91,21 @@ function problemByCode(code: string): string | null {
         "Сброс пароля доступен только для активных аккаунтов пользователей.",
         "Password reset is only available for active user accounts.",
       );
+    case "storage_quota_exceeded":
+      return tr(
+        "Превышена квота хранилища S3. Удалите старые вложения или обратитесь к администратору.",
+        "Your S3 storage quota has been reached. Remove old attachments or contact an administrator.",
+      );
+    case "account_conflict":
+      return tr(
+        "Аккаунт с таким логином или email уже существует.",
+        "An account with this login or email already exists.",
+      );
+    case "invalid_admin_input":
+      return tr(
+        "Проверьте корректность введённых значений.",
+        "Check that all entered values are valid.",
+      );
     default:
       return null;
   }

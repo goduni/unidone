@@ -5,9 +5,10 @@ use super::{
 use crate::{
     application::{
         admin::{
-            AdminUserRow, AdminUsersPage, InstanceOverview, IssuedPasswordReset,
-            RegistrationPolicyStatus, RegistrationPolicyUpdate, RevokedSessions, UserFilter,
-            UserUpdate,
+            AdminSettingsStatus, AdminSettingsUpdate, AdminUserRow, AdminUsersPage,
+            AnnouncementBanner, AuditLogPage, CleanupSweepReport, CreateAdminUser,
+            CreatedAdminUser, InstanceOverview, IssuedPasswordReset, RevokedSessions,
+            RevokedTokens, UserFilter, UserUpdate,
         },
         auth::Auth,
     },
@@ -16,6 +17,7 @@ use crate::{
 };
 use axum::{
     Extension, Json, Router,
+    http::StatusCode,
     routing::{get, patch, post},
 };
 use serde::Deserialize;
@@ -30,21 +32,42 @@ struct UsersQuery {
     filter: UserFilter,
 }
 
+#[derive(Deserialize)]
+struct AuditQuery {
+    #[serde(default = "default_audit_limit")]
+    limit: i64,
+}
+
+const fn default_audit_limit() -> i64 {
+    60
+}
+
 pub(crate) fn routes(admin: Arc<PgAdmin>) -> Router<Auth> {
     Router::new()
+        .route("/api/announcement", get(announcement))
         .route("/api/admin/overview", get(overview))
-        .route("/api/admin/users", get(list_users))
+        .route("/api/admin/users", get(list_users).post(create_user))
         .route("/api/admin/users/{id}", patch(update_user))
         .route(
             "/api/admin/users/{id}/revoke-sessions",
             post(revoke_sessions),
         )
+        .route("/api/admin/users/{id}/revoke-tokens", post(revoke_tokens))
         .route(
             "/api/admin/users/{id}/password-reset",
             post(issue_password_reset),
         )
         .route("/api/admin/settings", patch(update_settings))
+        .route("/api/admin/storage/cleanup", post(trigger_storage_cleanup))
+        .route("/api/admin/audit", get(list_audit))
         .layer(Extension(admin))
+}
+
+async fn announcement(
+    Extension(admin): Extension<Arc<PgAdmin>>,
+    CurrentAccount(_account): CurrentAccount,
+) -> Result<Json<Option<AnnouncementBanner>>, Problem> {
+    Ok(Json(admin.active_announcement().await?))
 }
 
 async fn overview(
@@ -63,6 +86,15 @@ async fn list_users(
         .list_users(account.id, query.search.as_deref(), query.filter)
         .await?;
     Ok(Json(page))
+}
+
+async fn create_user(
+    Extension(admin): Extension<Arc<PgAdmin>>,
+    CurrentAccount(account): CurrentAccount,
+    Input(draft): Input<CreateAdminUser>,
+) -> Result<(StatusCode, Json<CreatedAdminUser>), Problem> {
+    let created = admin.create_user(account.id, draft).await?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 async fn update_user(
@@ -84,6 +116,14 @@ async fn revoke_sessions(
     Ok(Json(admin.revoke_sessions(account.id, target).await?))
 }
 
+async fn revoke_tokens(
+    Extension(admin): Extension<Arc<PgAdmin>>,
+    CurrentAccount(account): CurrentAccount,
+    Path(target): Path<Uuid>,
+) -> Result<Json<RevokedTokens>, Problem> {
+    Ok(Json(admin.revoke_tokens(account.id, target).await?))
+}
+
 async fn issue_password_reset(
     Extension(admin): Extension<Arc<PgAdmin>>,
     CurrentAccount(account): CurrentAccount,
@@ -95,11 +135,22 @@ async fn issue_password_reset(
 async fn update_settings(
     Extension(admin): Extension<Arc<PgAdmin>>,
     CurrentAccount(account): CurrentAccount,
-    Input(update): Input<RegistrationPolicyUpdate>,
-) -> Result<Json<RegistrationPolicyStatus>, Problem> {
-    Ok(Json(
-        admin
-            .update_registration_mode(account.id, update.registration_mode)
-            .await?,
-    ))
+    Input(update): Input<AdminSettingsUpdate>,
+) -> Result<Json<AdminSettingsStatus>, Problem> {
+    Ok(Json(admin.update_settings(account.id, update).await?))
+}
+
+async fn trigger_storage_cleanup(
+    Extension(admin): Extension<Arc<PgAdmin>>,
+    CurrentAccount(account): CurrentAccount,
+) -> Result<Json<CleanupSweepReport>, Problem> {
+    Ok(Json(admin.trigger_storage_cleanup(account.id).await?))
+}
+
+async fn list_audit(
+    Extension(admin): Extension<Arc<PgAdmin>>,
+    CurrentAccount(account): CurrentAccount,
+    Query(query): Query<AuditQuery>,
+) -> Result<Json<AuditLogPage>, Problem> {
+    Ok(Json(admin.list_audit_log(account.id, query.limit).await?))
 }

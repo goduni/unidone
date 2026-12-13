@@ -1,7 +1,14 @@
+import { useState } from "react";
 import { fileSize } from "../../shared/file-size";
+import { problem } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
-import { Avatar, Feedback, Icon } from "../../shared/ui";
-import type { InstanceOverview, RegistrationMode } from "./api";
+import { Avatar, Button, Feedback, Icon } from "../../shared/ui";
+import {
+  triggerStorageCleanup,
+  type InstanceOverview,
+  type RegistrationMode,
+} from "./api";
+import { formatAdminDateTime } from "./format";
 
 export function pluralCount(
   count: number,
@@ -33,9 +40,36 @@ export function registrationModeLabel(
   return tr("Закрытая", "Closed");
 }
 
-export function OverviewTab({ overview }: { overview: InstanceOverview }) {
+function formatUptime(
+  seconds: number,
+  tr: ReturnType<typeof useTr>["tr"],
+): string {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) {
+    return tr("{days}д {hours}ч", "{days}d {hours}h", { days, hours });
+  }
+  if (hours > 0) {
+    return tr("{hours}ч {minutes}м", "{hours}h {minutes}m", { hours, minutes });
+  }
+  return tr("{minutes}м", "{minutes}m", { minutes: Math.max(1, minutes) });
+}
+
+export function OverviewTab({
+  accountId,
+  overview,
+  onReload,
+}: {
+  accountId: string;
+  overview: InstanceOverview;
+  onReload: () => void;
+}) {
   const { locale, tr } = useTr();
-  const { users, workspace, storage, runtime } = overview;
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanupNotice, setCleanupNotice] = useState("");
+  const [cleanupError, setCleanupError] = useState("");
+  const { users, workspace, activity, health, storage, runtime } = overview;
   const pendingTotal = storage.pending_uploads + storage.pending_cleanup;
   const maxConsumerBytes = Math.max(
     1,
@@ -46,6 +80,36 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
       ? Math.round((storage.task_attachment_bytes / storage.total_bytes) * 100)
       : 0;
   const commentShare = storage.total_bytes > 0 ? 100 - taskShare : 0;
+  const maxDailyTasks = Math.max(
+    1,
+    ...activity.daily.map((day) => day.tasks_created),
+  );
+  const maxDailySignups = Math.max(
+    1,
+    ...activity.daily.map((day) => day.signups),
+  );
+
+  async function runCleanup() {
+    if (cleaning) return;
+    setCleaning(true);
+    setCleanupError("");
+    setCleanupNotice("");
+    try {
+      const report = await triggerStorageCleanup(accountId);
+      setCleanupNotice(
+        tr(
+          "Очистка завершена: обработано {processed}, в очереди осталось {remaining}.",
+          "Cleanup complete: processed {processed}, remaining {remaining}.",
+          { processed: report.processed, remaining: report.remaining },
+        ),
+      );
+      onReload();
+    } catch (cause) {
+      setCleanupError(problem(cause));
+    } finally {
+      setCleaning(false);
+    }
+  }
 
   return (
     <div className="admin-overview">
@@ -119,7 +183,13 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
           </span>
           <strong
             className="admin-pulse-value"
-            data-tone={pendingTotal > 0 ? "warm" : "good"}
+            data-tone={
+              storage.stale_cleanup > 0
+                ? "danger"
+                : pendingTotal > 0
+                  ? "warm"
+                  : "good"
+            }
           >
             {pendingTotal === 0 ? tr("Чисто", "Clear") : pendingTotal}
             {storage.pending_upload_bytes > 0 && (
@@ -129,14 +199,111 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
             )}
           </strong>
           <span className="admin-pulse-sub">
-            {tr(
-              "{uploads} загрузок · {cleanup} на удаление",
-              "{uploads} uploading · {cleanup} pending delete",
+            {storage.stale_cleanup > 0
+              ? tr(
+                  "{stale} зависших · {uploads} загрузок",
+                  "{stale} stale · {uploads} uploading",
+                  {
+                    stale: storage.stale_cleanup,
+                    uploads: storage.pending_uploads,
+                  },
+                )
+              : tr(
+                  "{uploads} загрузок · {cleanup} на удаление",
+                  "{uploads} uploading · {cleanup} pending delete",
+                  {
+                    uploads: storage.pending_uploads,
+                    cleanup: storage.pending_cleanup,
+                  },
+                )}
+          </span>
+        </div>
+      </section>
+
+      <section className="admin-panel">
+        <div className="admin-panel-head">
+          <div>
+            <h2>{tr("Пульс активности (14 дней)", "Activity pulse (14d)")}</h2>
+            <p className="admin-panel-desc">
+              {tr(
+                "Активные пользователи и динамика новых регистраций и задач по дням (UTC).",
+                "Active users alongside daily sign-ups and newly created tasks (UTC).",
+              )}
+            </p>
+          </div>
+          <div className="admin-activity-windows">
+            <span className="admin-window-chip">
+              <span>DAU</span>
+              <b>{activity.dau}</b>
+            </span>
+            <span className="admin-window-chip">
+              <span>WAU</span>
+              <b>{activity.wau}</b>
+            </span>
+            <span className="admin-window-chip">
+              <span>MAU</span>
+              <b>{activity.mau}</b>
+            </span>
+          </div>
+        </div>
+
+        <ol
+          className="admin-spark-grid"
+          aria-label={tr(
+            "График регистраций и задач за 14 дней",
+            "14-day sign-ups and tasks chart",
+          )}
+        >
+          {activity.daily.map((day) => {
+            const taskPct =
+              day.tasks_created > 0
+                ? Math.max(
+                    10,
+                    Math.round((day.tasks_created / maxDailyTasks) * 100),
+                  )
+                : 0;
+            const signupPct =
+              day.signups > 0
+                ? Math.max(
+                    14,
+                    Math.round((day.signups / maxDailySignups) * 100),
+                  )
+                : 0;
+            const label = tr(
+              "{date}: {tasks} задач, {signups} регистраций",
+              "{date}: {tasks} tasks, {signups} sign-ups",
               {
-                uploads: storage.pending_uploads,
-                cleanup: storage.pending_cleanup,
+                date: day.date,
+                tasks: day.tasks_created,
+                signups: day.signups,
               },
-            )}
+            );
+            return (
+              <li key={day.date} className="admin-spark-col" title={label}>
+                <div className="admin-spark-bars">
+                  <span
+                    className="admin-spark-bar-tasks"
+                    style={{ height: `${taskPct}%` }}
+                  />
+                  <span
+                    className="admin-spark-bar-signups"
+                    style={{ height: `${signupPct}%` }}
+                  />
+                </div>
+                <span className="admin-spark-day">{day.date.slice(8)}</span>
+              </li>
+            );
+          })}
+        </ol>
+
+        <div className="admin-spark-legend">
+          <span>
+            <span className="admin-legend-dot" data-kind="tasks" />
+            {tr("Создано задач", "Tasks created")}
+          </span>
+          <span>
+            <span className="admin-legend-dot" data-kind="signups" />
+            {tr("Новые регистрации", "New sign-ups")}
           </span>
         </div>
       </section>
@@ -144,17 +311,36 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
       <div className="admin-split">
         <section className="admin-panel">
           <div className="admin-panel-head">
-            <h2>{tr("Хранилище S3", "S3 storage")}</h2>
-            <span className="admin-panel-meta">
-              {pluralCount(
-                storage.total_files,
-                ["файл", "файла", "файлов"],
-                ["file", "files"],
-                locale,
-              )}{" "}
-              · {fileSize(storage.total_bytes)}
-            </span>
+            <div>
+              <h2>{tr("Хранилище S3", "S3 storage")}</h2>
+              <p className="admin-panel-desc">
+                {pluralCount(
+                  storage.total_files,
+                  ["файл", "файла", "файлов"],
+                  ["file", "files"],
+                  locale,
+                )}{" "}
+                · {fileSize(storage.total_bytes)}
+              </p>
+            </div>
+            <Button
+              variant="quiet"
+              disabled={cleaning}
+              aria-busy={cleaning || undefined}
+              onClick={() => void runCleanup()}
+            >
+              <Icon name="refresh" size={14} />
+              {tr("Очистить очередь", "Run cleanup")}
+            </Button>
           </div>
+
+          {cleanupError && <Feedback kind="error">{cleanupError}</Feedback>}
+          {cleanupNotice && (
+            <output className="admin-notice">
+              <Icon name="check" size={14} />
+              <span>{cleanupNotice}</span>
+            </output>
+          )}
 
           {storage.total_bytes > 0 && (
             <div className="admin-storage-bar" aria-hidden="true">
@@ -246,15 +432,25 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
           ) : (
             <ul className="admin-consumers">
               {storage.top_users.map((consumer) => {
+                const denom =
+                  consumer.effective_quota_bytes &&
+                  consumer.effective_quota_bytes > 0
+                    ? consumer.effective_quota_bytes
+                    : maxConsumerBytes;
                 const ratio =
                   consumer.total_bytes > 0
-                    ? Math.max(
-                        4,
-                        Math.round(
-                          (consumer.total_bytes / maxConsumerBytes) * 100,
+                    ? Math.min(
+                        100,
+                        Math.max(
+                          4,
+                          Math.round((consumer.total_bytes / denom) * 100),
                         ),
                       )
                     : 0;
+                const nearQuota =
+                  consumer.effective_quota_bytes !== null &&
+                  consumer.effective_quota_bytes > 0 &&
+                  consumer.total_bytes / consumer.effective_quota_bytes >= 0.85;
                 return (
                   <li key={consumer.user_id} className="admin-consumer-row">
                     <div className="admin-consumer-id">
@@ -286,9 +482,21 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
                             locale,
                           )}
                         </span>
-                        <b>{fileSize(consumer.total_bytes)}</b>
+                        <b>
+                          {fileSize(consumer.total_bytes)}
+                          {consumer.effective_quota_bytes !== null && (
+                            <span className="admin-muted-note">
+                              {" "}
+                              / {fileSize(consumer.effective_quota_bytes)}
+                            </span>
+                          )}
+                        </b>
                       </div>
-                      <div className="admin-consumer-track" aria-hidden="true">
+                      <div
+                        className="admin-consumer-track"
+                        data-warn={nearQuota || undefined}
+                        aria-hidden="true"
+                      >
                         <span style={{ width: `${ratio}%` }} />
                       </div>
                     </div>
@@ -311,11 +519,20 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
 
         <section className="admin-panel">
           <div className="admin-panel-head">
-            <h2>{tr("Состояние сервера", "Server runtime")}</h2>
-            <span className="admin-panel-meta">v{runtime.version}</span>
+            <h2>{tr("Здоровье сервера", "Server health")}</h2>
+            <span className="admin-panel-meta">
+              v{runtime.version} · {formatUptime(health.uptime_seconds, tr)}
+            </span>
           </div>
 
           <dl className="admin-runtime-list">
+            <div className="admin-runtime-row">
+              <dt>{tr("База PostgreSQL", "PostgreSQL size")}</dt>
+              <dd>
+                <b>{fileSize(health.database_bytes)}</b>
+              </dd>
+            </div>
+
             <div className="admin-runtime-row">
               <dt>{tr("Режим регистрации", "Registration mode")}</dt>
               <dd>
@@ -334,11 +551,6 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
                     runtime.effective_registration_mode,
                     tr,
                   )}
-                  {runtime.registration_mode_overridden && (
-                    <span className="admin-pill" data-tone="accent">
-                      {tr("из БД", "override")}
-                    </span>
-                  )}
                 </span>
                 <a className="admin-inline-link" href="/admin/access">
                   {tr("Изменить", "Change")}
@@ -348,26 +560,72 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
             </div>
 
             <div className="admin-runtime-row">
-              <dt>{tr("Лимит загрузки файла", "Max upload size")}</dt>
+              <dt>{tr("Лимит файла / квота S3", "File limit / S3 quota")}</dt>
               <dd>
                 <b>
                   {runtime.upload_limit_mib} {tr("МБ", "MiB")}
                 </b>
+                <span className="admin-muted-note">
+                  /{" "}
+                  {runtime.default_user_quota_bytes !== null
+                    ? fileSize(runtime.default_user_quota_bytes)
+                    : tr("без квоты", "unlimited")}
+                </span>
               </dd>
             </div>
 
             <div className="admin-runtime-row">
-              <dt>{tr("Telegram-бот", "Telegram bot")}</dt>
+              <dt>{tr("Telegram-бот и каналы", "Telegram bot & channels")}</dt>
               <dd>
                 <span className="admin-runtime-value">
                   <span
                     className="admin-status-dot"
-                    data-tone={runtime.telegram_configured ? "good" : "muted"}
+                    data-tone={
+                      health.channels_with_errors > 0 ||
+                      health.failed_deliveries > 0
+                        ? "danger"
+                        : runtime.telegram_configured
+                          ? "good"
+                          : "muted"
+                    }
                   />
                   {runtime.telegram_configured
-                    ? tr("Подключён", "Configured")
+                    ? tr("{count} кан.", "{count} ch.", {
+                        count: health.telegram_channels,
+                      })
                     : tr("Не задан", "Not configured")}
                 </span>
+                {runtime.telegram_configured &&
+                  health.telegram_last_sync_at && (
+                    <span className="admin-muted-note">
+                      {tr("синк {time}", "sync {time}", {
+                        time: formatAdminDateTime(
+                          health.telegram_last_sync_at,
+                          locale,
+                        ),
+                      })}
+                    </span>
+                  )}
+                {(health.pending_deliveries > 0 ||
+                  health.channels_with_errors > 0) && (
+                  <span
+                    className="admin-pill"
+                    data-tone={
+                      health.channels_with_errors > 0 ||
+                      health.failed_deliveries > 0
+                        ? "danger"
+                        : "muted"
+                    }
+                  >
+                    {health.channels_with_errors > 0
+                      ? tr("ошибок: {n}", "{n} errors", {
+                          n: health.channels_with_errors,
+                        })
+                      : tr("в очереди: {n}", "{n} queued", {
+                          n: health.pending_deliveries,
+                        })}
+                  </span>
+                )}
               </dd>
             </div>
 
@@ -380,11 +638,23 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
                     data-tone={runtime.web_push_ready ? "good" : "muted"}
                   />
                   {runtime.web_push_ready
-                    ? tr("Ключ активен", "Key ready")
-                    : tr(
-                        "Создастся при подписке",
-                        "Created on first subscribe",
-                      )}
+                    ? pluralCount(
+                        health.push_devices,
+                        ["устройство", "устройства", "устройств"],
+                        ["device", "devices"],
+                        locale,
+                      )
+                    : tr("Не активирован", "Inactive")}
+                </span>
+              </dd>
+            </div>
+
+            <div className="admin-runtime-row">
+              <dt>{tr("API-токены и MCP", "API tokens & MCP")}</dt>
+              <dd>
+                <span>
+                  {health.active_api_tokens} API · {health.active_oauth_grants}{" "}
+                  MCP
                 </span>
               </dd>
             </div>
@@ -393,12 +663,17 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
               <dt>{tr("Архивные проекты", "Archived projects")}</dt>
               <dd>{workspace.archived_projects}</dd>
             </div>
-
-            <div className="admin-runtime-row">
-              <dt>{tr("Всего аккаунтов", "Total accounts")}</dt>
-              <dd>{users.total}</dd>
-            </div>
           </dl>
+
+          {health.last_channel_error && (
+            <p className="admin-health-error">
+              <Icon name="alert" size={14} />
+              <span>
+                {tr("Последняя ошибка канала: ", "Last channel error: ")}
+                {health.last_channel_error}
+              </span>
+            </p>
+          )}
         </section>
       </div>
     </div>

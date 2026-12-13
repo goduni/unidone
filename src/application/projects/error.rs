@@ -67,6 +67,10 @@ pub(crate) enum ProjectFailure {
     },
     #[error("File exceeds the configured limit of {0} bytes. Choose a smaller file.")]
     UploadTooLarge(i64),
+    #[error(
+        "Storage quota exceeded ({used} of {quota} bytes used). Free space or contact an administrator."
+    )]
+    StorageQuotaExceeded { used: i64, quota: i64 },
     #[error("{0} contains a control character. Remove it and start the upload again.")]
     AttachmentControl(&'static str),
     #[error("Comment text contains a null character. Remove it before submitting.")]

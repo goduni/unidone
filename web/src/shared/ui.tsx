@@ -61,6 +61,7 @@ const strokes = {
   quote:
     "M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4-4 4.5M20 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.5-1.5 4-4 4.5",
   shield: "M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6Z",
+  download: "M12 4v11m0 0-4-4m4 4 4-4M4 19h16",
 } as const;
 export type IconName = keyof typeof strokes;
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {

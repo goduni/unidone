@@ -43,7 +43,7 @@ async fn admin_user_lifecycle_invariants_and_password_reset() {
     assert_eq!(promoted["is_admin"], true);
     let token = verify_reset_survives_session_revoke(&admin, &member).await;
     verify_reset_completion_and_single_use(&member, &token).await;
-    verify_deactivation_clears_admin_and_credentials(&admin, &member).await;
+    verify_revoke_tokens_and_deactivation(&admin, &member).await;
 }
 
 async fn assert_admin_access_and_query_problem(outsider: &Client, admin: &Client) {
@@ -146,13 +146,25 @@ async fn assert_password_rotated(anon: &Client, login: &str) {
     );
 }
 
-async fn verify_deactivation_clears_admin_and_credentials(admin: &Client, member: &Client) {
+async fn verify_revoke_tokens_and_deactivation(admin: &Client, member: &Client) {
     let fresh = sign_in_with_new_password(member.login()).await;
+    assert_revoke_tokens_keeps_session(admin, &fresh, member.id()).await;
     let deactivated = patch_user(admin, member.id(), json!({"is_active": false}), 200).await;
     assert_eq!(deactivated["is_active"], false);
     assert_eq!(deactivated["is_admin"], false);
     assert_eq!(fresh.get("/api/auth/session").await.status(), 401);
     assert_reset_denied_and_reactivate(admin, member.id()).await;
+}
+
+async fn assert_revoke_tokens_keeps_session(admin: &Client, fresh: &Client, target: Uuid) {
+    let tok_res = fresh
+        .request("POST", "/api/auth/tokens", json!({"name": "CLI"}))
+        .await;
+    assert_eq!(tok_res.status(), 201);
+    let revoke_path = format!("/api/admin/users/{target}/revoke-tokens");
+    let revoked = json_response(admin.request("POST", &revoke_path, json!(null)).await, 200).await;
+    assert_eq!(revoked["revoked_api_tokens"], 1);
+    assert_eq!(fresh.get("/api/auth/session").await.status(), 200);
 }
 
 async fn sign_in_with_new_password(login: &str) -> Client {
@@ -215,11 +227,14 @@ async fn admin_overview_exact_s3_accounting_and_live_registration_mode() {
     let isolated_pool = PgPool::connect(&isolated_url).await.expect("isolated pool");
     let api = unidone::api(&isolated_url).await.expect("isolated API");
     let admin = register_and_login(&api, "rootadmin", Value::Bool(true)).await;
-    let outsider = register_and_login(&api, "outsider", Value::Bool(false)).await;
-    assert_avatars_and_exact_s3_queues(&isolated_pool, &admin, &outsider).await;
+    let (outsider_id, outsider) = register_and_login_with_id(&api, "outsider").await;
+    let task_path = assert_avatars_and_exact_s3_queues(&isolated_pool, &admin, &outsider).await;
+    assert_quotas_and_live_upload_limit(&admin, &outsider, outsider_id, &task_path).await;
     assert_isolated_counts_consistent(&admin).await;
     assert_closed_override(&api, &admin).await;
+    assert_manual_user_creation_and_banner(&admin, &outsider).await;
     assert_invite_and_reset_override(&api, &admin).await;
+    assert_cleanup_trigger_and_audit(&isolated_pool, &admin).await;
     drop(api);
     isolated_pool.close().await;
     drop_isolated_database(&base_pool, &db_name).await;
@@ -313,11 +328,33 @@ fn extract_cookie(response: &Response) -> String {
         .to_owned()
 }
 
+async fn register_and_login_with_id<'router>(
+    api: &'router Router,
+    login: &str,
+) -> (Uuid, IsolatedSession<'router>) {
+    let anon = IsolatedSession {
+        api,
+        cookie: String::new(),
+    };
+    let body = json!({"name": login, "login": login, "password": "password"});
+    let account = json_response(anon.send("POST", "/api/auth/register", body).await, 201).await;
+    assert_eq!(account["is_admin"], false);
+    let user_id: Uuid = serde_json::from_value(account["id"].clone()).expect("user id");
+    let creds = json!({"login": login, "password": "password"});
+    let logged = anon.send("POST", "/api/auth/login", creds).await;
+    assert_eq!(logged.status(), 200);
+    let session = IsolatedSession {
+        api,
+        cookie: extract_cookie(&logged),
+    };
+    (user_id, session)
+}
+
 async fn assert_avatars_and_exact_s3_queues(
     pool: &PgPool,
     admin: &IsolatedSession<'_>,
     outsider: &IsolatedSession<'_>,
-) {
+) -> String {
     let (avatar_url, project_path) = create_three_avatars_via_http(outsider).await;
     let fetch = admin.send("GET", &avatar_url, json!(null)).await;
     assert_eq!(fetch.status(), 200);
@@ -325,6 +362,7 @@ async fn assert_avatars_and_exact_s3_queues(
     start_pending_upload_via_http(outsider, &task_path).await;
     seed_future_cleanup_rows(pool).await;
     assert_exact_s3_numbers(admin).await;
+    task_path
 }
 
 async fn assert_exact_s3_numbers(admin: &IsolatedSession<'_>) {
@@ -334,6 +372,215 @@ async fn assert_exact_s3_numbers(admin: &IsolatedSession<'_>) {
     assert_eq!(overview["storage"]["pending_uploads"], 2);
     assert_eq!(overview["storage"]["pending_upload_bytes"], 4096);
     assert_eq!(overview["storage"]["pending_cleanup"], 1);
+    assert_eq!(
+        overview["activity"]["daily"]
+            .as_array()
+            .expect("daily")
+            .len(),
+        14
+    );
+    assert!(
+        overview["health"]["database_bytes"].as_i64().expect("db") > 0,
+        "database size must be positive"
+    );
+}
+
+async fn assert_quotas_and_live_upload_limit(
+    admin: &IsolatedSession<'_>,
+    outsider: &IsolatedSession<'_>,
+    outsider_id: Uuid,
+    task_path: &str,
+) {
+    let huge = json!({"default_user_quota_bytes": 2_i64 * 1024 * 1024 * 1024 * 1024});
+    let rejected = admin.send("PATCH", "/api/admin/settings", huge).await;
+    assert_eq!(
+        json_response(rejected, 422).await["code"],
+        "invalid_admin_input"
+    );
+    let limits = json!({"upload_limit_mib": 1, "default_user_quota_bytes": 5000});
+    let updated = admin.send("PATCH", "/api/admin/settings", limits).await;
+    assert_eq!(json_response(updated, 200).await["upload_limit_mib"], 1);
+    assert_upload_limits_rejected(outsider, task_path).await;
+    assert_custom_and_unlimited_quota(admin, outsider, outsider_id, task_path).await;
+}
+
+async fn assert_custom_and_unlimited_quota(
+    admin: &IsolatedSession<'_>,
+    outsider: &IsolatedSession<'_>,
+    outsider_id: Uuid,
+    task_path: &str,
+) {
+    let user_path = format!("/api/admin/users/{outsider_id}");
+    let custom = json!({"quota": {"mode": "custom", "bytes": 10_000}});
+    let patched = json_response(admin.send("PATCH", &user_path, custom).await, 200).await;
+    assert_eq!(patched["effective_quota_bytes"], 10_000);
+    let exempt = json!({"quota": {"mode": "unlimited"}});
+    assert_eq!(admin.send("PATCH", &user_path, exempt).await.status(), 200);
+    let allowed = upload_attempt(outsider, task_path, 2048).await;
+    assert_eq!(allowed.status(), 201);
+}
+
+async fn assert_upload_limits_rejected(outsider: &IsolatedSession<'_>, task_path: &str) {
+    let too_big = upload_attempt(outsider, task_path, 2 * 1024 * 1024).await;
+    assert_eq!(
+        json_response(too_big, 413).await["code"],
+        "upload_too_large"
+    );
+    let over_quota = upload_attempt(outsider, task_path, 2048).await;
+    let payload = json_response(over_quota, 413).await;
+    assert_eq!(payload["code"], "storage_quota_exceeded");
+}
+
+async fn upload_attempt(client: &IsolatedSession<'_>, task_path: &str, size: i64) -> Response {
+    let body = json!({
+        "file_name": "extra.bin",
+        "content_type": "application/octet-stream",
+        "size_bytes": size
+    });
+    client
+        .send("POST", &format!("{task_path}/attachments/uploads"), body)
+        .await
+}
+
+async fn assert_manual_user_creation_and_banner(
+    admin: &IsolatedSession<'_>,
+    outsider: &IsolatedSession<'_>,
+) {
+    let draft = json!({"name": "Manual User", "login": "manualuser", "is_admin": false});
+    let created = json_response(
+        admin.send("POST", "/api/admin/users", draft.clone()).await,
+        201,
+    )
+    .await;
+    assert_eq!(created["user"]["login"], "manualuser");
+    let dup = admin.send("POST", "/api/admin/users", draft).await;
+    assert_eq!(json_response(dup, 409).await["code"], "account_conflict");
+    let token = created["reset"]["token"].as_str().expect("reset token");
+    assert_manual_user_login_and_preview(admin.api, token).await;
+    assert_banner_lifecycle(admin, outsider).await;
+}
+
+async fn assert_manual_user_login_and_preview(api: &Router, token: &str) {
+    let anon = IsolatedSession {
+        api,
+        cookie: String::new(),
+    };
+    let login = json!({"login": "manualuser", "password": "wrong-password"});
+    assert_eq!(
+        anon.send("POST", "/api/auth/login", login).await.status(),
+        401
+    );
+    let preview = anon
+        .send(
+            "POST",
+            "/api/auth/password-reset/preview",
+            json!({"token": token}),
+        )
+        .await;
+    assert_eq!(json_response(preview, 200).await["login"], "manualuser");
+}
+
+async fn assert_banner_lifecycle(admin: &IsolatedSession<'_>, outsider: &IsolatedSession<'_>) {
+    let bad = json!({"banner": {"message": "Hi", "tone": "info", "link_label": "No URL"}});
+    let bad_res = admin.send("PATCH", "/api/admin/settings", bad).await;
+    assert_eq!(
+        json_response(bad_res, 422).await["code"],
+        "invalid_admin_input"
+    );
+    let set_res = admin
+        .send("PATCH", "/api/admin/settings", sample_banner_payload())
+        .await;
+    let banner = json_response(set_res, 200).await;
+    assert_eq!(banner["banner"]["version"], 1);
+    assert_eq!(banner["banner"]["link_url"], "https://example.org");
+    assert_banner_visibility(admin, outsider).await;
+    assert_banner_cleared(admin, outsider).await;
+}
+
+fn sample_banner_payload() -> Value {
+    json!({
+        "banner": {
+            "message": "Beta live",
+            "tone": "warning",
+            "link_url": "HTTPS://example.org",
+            "link_label": "Notes"
+        }
+    })
+}
+
+async fn assert_banner_visibility(admin: &IsolatedSession<'_>, outsider: &IsolatedSession<'_>) {
+    let anon = IsolatedSession {
+        api: admin.api,
+        cookie: String::new(),
+    };
+    let anon_status = anon
+        .send("GET", "/api/announcement", json!(null))
+        .await
+        .status();
+    assert_eq!(anon_status, 401);
+    let live = outsider.send("GET", "/api/announcement", json!(null)).await;
+    assert_eq!(json_response(live, 200).await["message"], "Beta live");
+}
+
+async fn assert_banner_cleared(admin: &IsolatedSession<'_>, outsider: &IsolatedSession<'_>) {
+    let clear = admin
+        .send("PATCH", "/api/admin/settings", json!({"banner": null}))
+        .await;
+    assert_eq!(json_response(clear, 200).await["banner"], Value::Null);
+    let gone = outsider.send("GET", "/api/announcement", json!(null)).await;
+    assert_eq!(json_response(gone, 200).await, Value::Null);
+}
+
+async fn assert_cleanup_trigger_and_audit(pool: &PgPool, admin: &IsolatedSession<'_>) {
+    let report = run_due_cleanup_sweep(pool, admin).await;
+    assert!(report["processed"].as_u64().expect("processed") >= 1);
+    assert_eq!(report["remaining"], 1);
+    let audit_res = admin
+        .send("GET", "/api/admin/audit?limit=50", json!(null))
+        .await;
+    assert_audit_actions(&json_response(audit_res, 200).await);
+}
+
+async fn run_due_cleanup_sweep(pool: &PgPool, admin: &IsolatedSession<'_>) -> Value {
+    for key in ["due-cleanup-1", "due-cleanup-2"] {
+        let _ = sqlx::query(
+            "INSERT INTO attachment_cleanup (storage_key, due_at, avatar_pending)
+             VALUES ($1, now() - interval '1 minute', false)",
+        )
+        .bind(key)
+        .execute(pool)
+        .await
+        .expect("due cleanup row");
+        let sweep = admin
+            .send("POST", "/api/admin/storage/cleanup", json!(null))
+            .await;
+        let report = json_response(sweep, 200).await;
+        if report["processed"].as_u64().unwrap_or(0) >= 1 {
+            return report;
+        }
+    }
+    json!({"processed": 0, "remaining": -1})
+}
+
+fn assert_audit_actions(audit: &Value) {
+    let actions: Vec<&str> = audit["entries"]
+        .as_array()
+        .expect("audit entries")
+        .iter()
+        .filter_map(|row| row["action"].as_str())
+        .collect();
+    for expected in [
+        "settings.storage_limits",
+        "user.quota_updated",
+        "user.created",
+        "settings.banner_updated",
+        "storage.cleanup_triggered",
+    ] {
+        assert!(
+            actions.contains(&expected),
+            "missing audit action {expected}"
+        );
+    }
 }
 
 async fn create_three_avatars_via_http(outsider: &IsolatedSession<'_>) -> (String, String) {

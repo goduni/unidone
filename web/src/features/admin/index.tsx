@@ -2,23 +2,28 @@ import { useState, type ReactNode } from "react";
 import { useTr } from "../../shared/i18n";
 import { Result, useRead } from "../../shared/read";
 import { Feedback, Icon, IconButton } from "../../shared/ui";
-import { fetchOverview } from "./api";
 import { AccessTab } from "./access-tab";
+import { fetchOverview } from "./api";
+import { AuditTab } from "./audit-tab";
 import { OverviewTab, registrationModeLabel } from "./overview-tab";
 import { UsersTab } from "./users-tab";
 
-export type AdminTab = "overview" | "users" | "access";
+export { AnnouncementBar } from "./announcement-bar";
+
+export type AdminTab = "overview" | "users" | "access" | "audit";
 
 export function AdminSection({
   accountId,
   isAdmin,
   tab,
   invitesSlot,
+  onBannerChanged,
 }: {
   accountId: string;
   isAdmin: boolean;
   tab: AdminTab;
   invitesSlot: ReactNode;
+  onBannerChanged: () => void;
 }) {
   const { tr } = useTr();
   const [refreshTick, setRefreshTick] = useState(0);
@@ -57,8 +62,8 @@ export function AdminSection({
           <h1>{tr("Администрирование", "Server admin")}</h1>
           <p>
             {tr(
-              "Управление пользователями, квотой S3 и политикой доступа этого сервера.",
-              "Manage users, S3 storage, and registration policy for this server.",
+              "Управление пользователями, квотами S3, политикой доступа и журналом сервера.",
+              "Manage users, S3 quotas, access policy, and server audit log.",
             )}
           </p>
         </div>
@@ -111,7 +116,14 @@ export function AdminSection({
           aria-current={tab === "access" ? "page" : undefined}
         >
           <Icon name="key" size={14} />
-          {tr("Доступ и приглашения", "Access & invites")}
+          {tr("Доступ и настройки", "Access & settings")}
+        </a>
+        <a
+          href="/admin/audit"
+          aria-current={tab === "audit" ? "page" : undefined}
+        >
+          <Icon name="clock" size={14} />
+          {tr("Журнал", "Audit log")}
         </a>
       </nav>
 
@@ -121,18 +133,25 @@ export function AdminSection({
           refreshTick={refreshTick}
           onStatsChanged={overview.reload}
         />
+      ) : tab === "audit" ? (
+        <AuditTab refreshTick={refreshTick} />
       ) : (
         <Result data={overview}>
           {(loaded) =>
             loaded ? (
               tab === "overview" ? (
-                <OverviewTab overview={loaded} />
+                <OverviewTab
+                  accountId={accountId}
+                  overview={loaded}
+                  onReload={overview.reload}
+                />
               ) : (
                 <AccessTab
                   accountId={accountId}
                   runtime={loaded.runtime}
                   invitesSlot={invitesSlot}
                   onPolicyChanged={overview.reload}
+                  onBannerChanged={onBannerChanged}
                 />
               )
             ) : null

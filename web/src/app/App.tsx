@@ -12,7 +12,11 @@ import {
   TaskNotifications,
   TeamPreferences,
 } from "../features/inbox";
-import { AdminSection, type AdminTab } from "../features/admin";
+import {
+  AdminSection,
+  AnnouncementBar,
+  type AdminTab,
+} from "../features/admin";
 import {
   AcceptInviteDialog,
   Connections,
@@ -138,6 +142,7 @@ function Workspace({
     });
   }, [actorId]);
   const [badgeRevision, refreshBadge] = useState(0);
+  const [announcementRevision, bumpAnnouncement] = useState(0);
   const path = url.pathname;
   const data = useRead("spaces", spaces, true);
   useLiveEvents((event) => event.scope === "space", data.reload);
@@ -336,7 +341,9 @@ function Workspace({
         ? "users"
         : path === "/admin/access" || path === "/admin/access/"
           ? "access"
-          : null;
+          : path === "/admin/audit" || path === "/admin/audit/"
+            ? "audit"
+            : null;
   const label = boardId
     ? tr("Задачи", "Tasks")
     : section === "members"
@@ -403,6 +410,7 @@ function Workspace({
           label={label}
           onLocaleChange={handleLocaleChange}
         />
+        <AnnouncementBar revision={announcementRevision} />
         {welcomeResume && path !== "/welcome" && (
           <aside
             className="guide-resume-bar"
@@ -448,6 +456,7 @@ function Workspace({
               isAdmin={isAdmin}
               tab={adminTab}
               invitesSlot={<Invites account={actorId} />}
+              onBannerChanged={() => bumpAnnouncement((v) => v + 1)}
             />
           ) : path === "/account/connections" ? (
             <Connections

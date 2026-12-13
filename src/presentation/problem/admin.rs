@@ -12,6 +12,9 @@ impl From<AdminError> for Problem {
         match failure {
             AdminError::Forbidden => Self::new(StatusCode::FORBIDDEN, "admin_required", message),
             AdminError::UserNotFound => Self::new(StatusCode::NOT_FOUND, "user_not_found", message),
+            AdminError::UserConflict => {
+                Self::new(StatusCode::CONFLICT, "account_conflict", message)
+            }
             AdminError::CannotDeactivateSelf => {
                 Self::new(StatusCode::CONFLICT, "cannot_deactivate_self", message)
             }
@@ -32,6 +35,11 @@ impl From<AdminError> for Problem {
             AdminError::EmptyUpdate => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "empty_update", message)
             }
+            AdminError::InvalidInput(_) => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_admin_input",
+                message,
+            ),
             AdminError::Internal { operation, source } => Self::storage(operation, source.as_ref()),
         }
     }

@@ -42,7 +42,23 @@ pub(crate) struct PgAttachments {
     size_limit: i64,
     events: LiveHub,
 }
+const BYTES_PER_MIB: i64 = 1024 * 1024;
+
 impl PgAttachments {
+    pub(crate) async fn run_cleanup_now(&self, max_items: usize) -> Result<u64, sqlx::Error> {
+        cleanup::sweep_due(self, max_items).await
+    }
+
+    async fn effective_size_limit(&self) -> Result<i64, ProjectFailure> {
+        let overridden: Option<Option<i64>> =
+            sqlx::query_scalar("SELECT upload_limit_mib FROM instance_settings WHERE singleton")
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(ProjectFailure::storage("load upload size limit"))?;
+        Ok(overridden
+            .flatten()
+            .map_or(self.size_limit, |mib| mib.saturating_mul(BYTES_PER_MIB)))
+    }
     async fn verify_size(&self, pending: &uploads::Pending) -> Result<(), ProjectFailure> {
         let size = self
             .files
@@ -129,7 +145,8 @@ impl Attachments for PgAttachments {
         scope: TaskAccess,
         details: UploadDetails,
     ) -> Result<UploadTicket, ProjectFailure> {
-        let size = details.size(self.size_limit)?;
+        let limit = self.effective_size_limit().await?;
+        let size = details.size(limit)?;
         let purpose = details.purpose;
         let file = details.prepare(scope)?;
         let signed = self

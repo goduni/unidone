@@ -1,12 +1,16 @@
-import { useState, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { fileSize } from "../../shared/file-size";
 import { problem } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
 import { Button, Feedback, Icon } from "../../shared/ui";
 import {
-  updateRegistrationPolicy,
+  updateAdminSettings,
+  type AdminSettingsPatch,
+  type BannerTone,
   type InstanceOverview,
   type RegistrationMode,
 } from "./api";
+import { BYTES_PER_MIB, MAX_QUOTA_MIB, formatQuotaMib } from "./format";
 import { registrationModeLabel } from "./overview-tab";
 
 export function AccessTab({
@@ -14,16 +18,62 @@ export function AccessTab({
   runtime,
   invitesSlot,
   onPolicyChanged,
+  onBannerChanged,
 }: {
   accountId: string;
   runtime: InstanceOverview["runtime"];
   invitesSlot: ReactNode;
   onPolicyChanged: () => void;
+  onBannerChanged: () => void;
 }) {
   const { tr } = useTr();
-  const [busy, setBusy] = useState(false);
+  const [busySection, setBusySection] = useState<
+    null | "mode" | "limits" | "banner"
+  >(null);
   const [error, setError] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
+
+  const initialUploadMib = String(runtime.upload_limit_mib);
+  const initialQuotaMib = formatQuotaMib(runtime.default_user_quota_bytes);
+  const limitsKey = JSON.stringify([
+    runtime.upload_limit_mib,
+    runtime.default_user_quota_bytes,
+  ]);
+  const bannerKey = JSON.stringify([
+    runtime.banner?.version ?? 0,
+    runtime.banner?.message ?? "",
+    runtime.banner?.tone ?? "info",
+    runtime.banner?.link_url ?? "",
+    runtime.banner?.link_label ?? "",
+  ]);
+  const [syncedLimitsKey, setSyncedLimitsKey] = useState(limitsKey);
+  const [syncedBannerKey, setSyncedBannerKey] = useState(bannerKey);
+  const [uploadMib, setUploadMib] = useState(initialUploadMib);
+  const [quotaMib, setQuotaMib] = useState(initialQuotaMib);
+  const [bannerMsg, setBannerMsg] = useState(runtime.banner?.message ?? "");
+  const [bannerTone, setBannerTone] = useState<BannerTone>(
+    runtime.banner?.tone ?? "info",
+  );
+  const [bannerUrl, setBannerUrl] = useState(runtime.banner?.link_url ?? "");
+  const [bannerLabel, setBannerLabel] = useState(
+    runtime.banner?.link_label ?? "",
+  );
+
+  if (syncedLimitsKey !== limitsKey) {
+    setSyncedLimitsKey(limitsKey);
+    setUploadMib(initialUploadMib);
+    setQuotaMib(initialQuotaMib);
+  }
+  if (syncedBannerKey !== bannerKey) {
+    setSyncedBannerKey(bannerKey);
+    setBannerMsg(runtime.banner?.message ?? "");
+    setBannerTone(runtime.banner?.tone ?? "info");
+    setBannerUrl(runtime.banner?.link_url ?? "");
+    setBannerLabel(runtime.banner?.link_label ?? "");
+  }
+
+  const uploadChanged = uploadMib.trim() !== initialUploadMib;
+  const quotaChanged = quotaMib.trim() !== initialQuotaMib;
 
   const modes: readonly {
     value: RegistrationMode;
@@ -56,46 +106,118 @@ export function AccessTab({
     },
   ];
 
-  async function applyMode(next: RegistrationMode | null) {
-    if (busy) return;
-    setBusy(true);
+  async function saveSettings(
+    section: "mode" | "limits" | "banner",
+    patch: AdminSettingsPatch,
+    successMessage: string,
+    onSuccess?: () => void,
+  ) {
+    if (busySection) return;
+    setBusySection(section);
     setError("");
     setSavedNotice("");
     try {
-      const updated = await updateRegistrationPolicy(accountId, next);
-      setSavedNotice(
-        next === null
-          ? tr(
-              "Режим регистрации сброшен к значению из .env ({mode}).",
-              "Registration mode reset to .env default ({mode}).",
-              {
-                mode: registrationModeLabel(
-                  updated.effective_registration_mode,
-                  tr,
-                ),
-              },
-            )
-          : tr(
-              "Режим регистрации обновлён: {mode}. Изменение действует сразу.",
-              "Registration mode updated to {mode}. Takes effect immediately.",
-              {
-                mode: registrationModeLabel(
-                  updated.effective_registration_mode,
-                  tr,
-                ),
-              },
-            ),
-      );
+      await updateAdminSettings(accountId, patch);
+      onSuccess?.();
+      setSavedNotice(successMessage);
       onPolicyChanged();
+      if (section === "banner") onBannerChanged();
     } catch (cause) {
       setError(problem(cause));
     } finally {
-      setBusy(false);
+      setBusySection(null);
     }
+  }
+
+  function submitLimits(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!uploadChanged && !quotaChanged) return;
+    const patch: AdminSettingsPatch = {};
+    if (uploadChanged) {
+      const parsedMib = Number(uploadMib.trim());
+      if (!Number.isInteger(parsedMib) || parsedMib < 1 || parsedMib > 512) {
+        setError(
+          tr(
+            "Лимит файла должен быть целым числом от 1 до 512 МБ.",
+            "File size limit must be a whole number from 1 to 512 MiB.",
+          ),
+        );
+        return;
+      }
+      patch.upload_limit_mib = parsedMib;
+    }
+    if (quotaChanged) {
+      const trimmedQuota = quotaMib.trim();
+      let quotaBytes: number | null = null;
+      if (trimmedQuota !== "") {
+        const parsedQuota = Number(trimmedQuota);
+        if (
+          !Number.isFinite(parsedQuota) ||
+          parsedQuota < 0 ||
+          parsedQuota > MAX_QUOTA_MIB
+        ) {
+          setError(
+            tr(
+              "Квота S3 должна быть от 0 до 1 048 576 МБ (1 ТБ) или пустой для снятия лимита.",
+              "S3 quota must be between 0 and 1,048,576 MiB (1 TiB), or blank for unlimited.",
+            ),
+          );
+          return;
+        }
+        quotaBytes = Math.round(parsedQuota * BYTES_PER_MIB);
+      }
+      patch.default_user_quota_bytes = quotaBytes;
+    }
+    void saveSettings(
+      "limits",
+      patch,
+      tr(
+        "Лимиты S3 сохранены и уже применяются к новым загрузкам.",
+        "S3 limits saved and applied immediately to new uploads.",
+      ),
+    );
+  }
+
+  function submitBanner(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const trimmed = bannerMsg.trim();
+    if (!trimmed) {
+      setError(
+        tr(
+          "Введите текст объявления или нажмите «Снять баннер».",
+          "Enter a banner message or click Clear banner.",
+        ),
+      );
+      return;
+    }
+    const url = bannerUrl.trim() || null;
+    void saveSettings(
+      "banner",
+      {
+        banner: {
+          message: trimmed,
+          tone: bannerTone,
+          link_url: url,
+          link_label: url ? bannerLabel.trim() || null : null,
+        },
+      },
+      tr(
+        "Системный баннер опубликован для всех пользователей.",
+        "Server banner published to all users.",
+      ),
+    );
   }
 
   return (
     <div className="admin-access">
+      {error && <Feedback kind="error">{error}</Feedback>}
+      {savedNotice && (
+        <output className="admin-notice">
+          <Icon name="check" size={14} />
+          <span>{savedNotice}</span>
+        </output>
+      )}
+
       <section className="admin-panel">
         <div className="admin-panel-head">
           <div>
@@ -110,8 +232,17 @@ export function AccessTab({
           {runtime.registration_mode_overridden && (
             <Button
               variant="quiet"
-              disabled={busy}
-              onClick={() => void applyMode(null)}
+              disabled={busySection !== null}
+              onClick={() =>
+                void saveSettings(
+                  "mode",
+                  { registration_mode: null },
+                  tr(
+                    "Режим регистрации сброшен к значению из .env.",
+                    "Registration mode reset to .env default.",
+                  ),
+                )
+              }
             >
               {tr("Сбросить к .env", "Reset to .env")}
             </Button>
@@ -129,7 +260,7 @@ export function AccessTab({
                 key={option.value}
                 className="admin-policy-card"
                 data-active={active || undefined}
-                data-disabled={busy || undefined}
+                data-disabled={busySection === "mode" || undefined}
               >
                 <input
                   type="radio"
@@ -137,10 +268,18 @@ export function AccessTab({
                   name="registration-mode"
                   value={option.value}
                   checked={active}
-                  disabled={busy}
+                  disabled={busySection !== null}
                   onChange={() => {
                     if (!active || !runtime.registration_mode_overridden) {
-                      void applyMode(option.value);
+                      void saveSettings(
+                        "mode",
+                        { registration_mode: option.value },
+                        tr(
+                          "Режим регистрации обновлён: {mode}.",
+                          "Registration mode updated to {mode}.",
+                          { mode: option.title },
+                        ),
+                      );
                     }
                   }}
                 />
@@ -167,14 +306,239 @@ export function AccessTab({
             </span>
           )}
         </div>
+      </section>
 
-        {error && <Feedback kind="error">{error}</Feedback>}
-        {savedNotice && (
-          <output className="admin-notice">
-            <Icon name="check" size={14} />
-            <span>{savedNotice}</span>
-          </output>
+      <section className="admin-panel">
+        <div className="admin-panel-head">
+          <div>
+            <h2>{tr("Лимиты S3 и квоты", "S3 upload limits & quotas")}</h2>
+            <p className="admin-panel-desc">
+              {tr(
+                "Ограничения действуют сразу для всех загрузок. Для отдельных пользователей квоту можно переопределить во вкладке «Пользователи».",
+                "Limits apply immediately to new uploads. Per-user quotas can be overridden in the Users tab.",
+              )}
+            </p>
+          </div>
+          {runtime.upload_limit_overridden && (
+            <Button
+              variant="quiet"
+              disabled={busySection !== null}
+              onClick={() =>
+                void saveSettings(
+                  "limits",
+                  { upload_limit_mib: null },
+                  tr(
+                    "Лимит размера файла сброшен к .env.",
+                    "File upload limit reset to .env default.",
+                  ),
+                  () => setUploadMib(String(runtime.env_upload_limit_mib)),
+                )
+              }
+            >
+              {tr("Лимит из .env", "Reset file limit")}
+            </Button>
+          )}
+        </div>
+
+        <form className="admin-limits-form" onSubmit={submitLimits}>
+          <div className="admin-form-grid">
+            <label>
+              <span>
+                {tr("Макс. размер одного файла (МБ)", "Max single file (MiB)")}
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={Math.max(512, runtime.upload_limit_mib)}
+                step={1}
+                value={uploadMib}
+                onChange={(e) => setUploadMib(e.target.value)}
+                required
+              />
+              <small>
+                {tr(
+                  "По умолчанию из .env: {mib} МБ",
+                  "Default in .env: {mib} MiB",
+                  {
+                    mib: runtime.env_upload_limit_mib,
+                  },
+                )}
+              </small>
+            </label>
+
+            <label>
+              <span>
+                {tr(
+                  "Квота S3 на пользователя по умолчанию (МБ)",
+                  "Default per-user S3 quota (MiB)",
+                )}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={MAX_QUOTA_MIB}
+                step="any"
+                value={quotaMib}
+                onChange={(e) => setQuotaMib(e.target.value)}
+                placeholder={tr("Без лимита", "Unlimited")}
+              />
+              <small>
+                {runtime.default_user_quota_bytes !== null
+                  ? tr("Сейчас: {size}", "Current: {size}", {
+                      size: fileSize(runtime.default_user_quota_bytes),
+                    })
+                  : tr(
+                      "Оставьте пустым, чтобы не ограничивать объём.",
+                      "Leave blank for unlimited storage.",
+                    )}
+              </small>
+            </label>
+          </div>
+
+          <div className="admin-form-actions">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={
+                busySection !== null || (!uploadChanged && !quotaChanged)
+              }
+              aria-busy={busySection === "limits" || undefined}
+            >
+              {tr("Сохранить лимиты", "Save limits")}
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      <section className="admin-panel">
+        <div className="admin-panel-head">
+          <div>
+            <h2>{tr("Системный баннер", "Server announcement banner")}</h2>
+            <p className="admin-panel-desc">
+              {tr(
+                "Показывается всем авторизованным пользователям в верхней части экрана. Каждый пользователь может скрыть его до следующего обновления текста.",
+                "Shown at the top of the workspace to all signed-in users. Users can dismiss it until the next update.",
+              )}
+            </p>
+          </div>
+          {runtime.banner && (
+            <Button
+              variant="danger"
+              disabled={busySection !== null}
+              onClick={() =>
+                void saveSettings(
+                  "banner",
+                  { banner: null },
+                  tr("Системный баннер снят.", "Server banner cleared."),
+                  () => {
+                    setBannerMsg("");
+                    setBannerTone("info");
+                    setBannerUrl("");
+                    setBannerLabel("");
+                  },
+                )
+              }
+            >
+              {tr("Снять баннер", "Clear banner")}
+            </Button>
+          )}
+        </div>
+
+        {bannerMsg.trim() && (
+          <div
+            className="server-announcement admin-banner-preview"
+            data-tone={bannerTone}
+          >
+            <div className="server-announcement-copy">
+              <Icon
+                name={bannerTone === "warning" ? "alert" : "bell"}
+                size={15}
+              />
+              <span>{bannerMsg.trim()}</span>
+              {bannerUrl.trim() && (
+                <span className="server-announcement-link">
+                  {bannerLabel.trim() || tr("Подробнее", "Learn more")}
+                  <Icon name="arrow" size={13} />
+                </span>
+              )}
+            </div>
+          </div>
         )}
+
+        <form className="admin-banner-form" onSubmit={submitBanner}>
+          <label>
+            <span>{tr("Текст объявления", "Announcement text")}</span>
+            <input
+              type="text"
+              maxLength={280}
+              value={bannerMsg}
+              onChange={(e) => setBannerMsg(e.target.value)}
+              placeholder={tr(
+                "Например: Открытая бета Unidone — присылайте фидбек в чат",
+                "e.g. Scheduled maintenance tonight at 23:00 UTC",
+              )}
+            />
+          </label>
+
+          <div className="admin-form-grid">
+            <label>
+              <span>{tr("Тон", "Tone")}</span>
+              <select
+                value={bannerTone}
+                onChange={(e) =>
+                  setBannerTone(
+                    e.target.value === "warning" ? "warning" : "info",
+                  )
+                }
+              >
+                <option value="info">{tr("Информация", "Info")}</option>
+                <option value="warning">
+                  {tr("Предупреждение", "Warning")}
+                </option>
+              </select>
+            </label>
+
+            <label>
+              <span>{tr("Ссылка (необязательно)", "Link URL (optional)")}</span>
+              <input
+                type="url"
+                maxLength={500}
+                value={bannerUrl}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setBannerUrl(next);
+                  if (!next.trim()) setBannerLabel("");
+                }}
+                placeholder="https://..."
+              />
+            </label>
+
+            <label>
+              <span>{tr("Текст ссылки", "Link label")}</span>
+              <input
+                type="text"
+                maxLength={60}
+                value={bannerLabel}
+                onChange={(e) => setBannerLabel(e.target.value)}
+                placeholder={tr("Подробнее", "Learn more")}
+                disabled={!bannerUrl.trim()}
+              />
+            </label>
+          </div>
+
+          <div className="admin-form-actions">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busySection !== null || !bannerMsg.trim()}
+              aria-busy={busySection === "banner" || undefined}
+            >
+              {runtime.banner
+                ? tr("Обновить баннер", "Update banner")
+                : tr("Опубликовать баннер", "Publish banner")}
+            </Button>
+          </div>
+        </form>
       </section>
 
       <section className="admin-invites-host">{invitesSlot}</section>

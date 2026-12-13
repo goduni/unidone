@@ -44,6 +44,9 @@ fn add_details(problem: Problem, failure: &ProjectFailure) -> Problem {
             .with("expected_bytes", *expected)
             .with("actual_bytes", *actual),
         Failure::UploadTooLarge(limit) => problem.with("limit_bytes", *limit),
+        Failure::StorageQuotaExceeded { used, quota } => problem
+            .with("used_bytes", *used)
+            .with("quota_bytes", *quota),
         Failure::AttachmentUnavailable(id)
         | Failure::DirectAttachmentRequired(id)
         | Failure::CommentAttachmentUnavailable(id)
@@ -106,6 +109,11 @@ const fn classification(failure: &ProjectFailure) -> Classification {
         Failure::UploadTooLarge(_) => (
             StatusCode::PAYLOAD_TOO_LARGE,
             "upload_too_large",
+            Some("size_bytes"),
+        ),
+        Failure::StorageQuotaExceeded { .. } => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "storage_quota_exceeded",
             Some("size_bytes"),
         ),
         Failure::AttachmentControl(field) => (INVALID, "invalid_attachment_metadata", Some(field)),

@@ -33,6 +33,7 @@ use crate::{
 use axum::Router;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use std::{env, error::Error, io, sync::Arc, time::Duration};
+use time::OffsetDateTime;
 use tokio::sync::watch;
 
 type ServerResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -119,10 +120,12 @@ fn pool_max_connections() -> io::Result<u32> {
 
 struct ApiRuntime {
     pool: PgPool,
+    attachments: Arc<PgAttachments>,
     stores: TrackerStores,
     hub: LiveHub,
     avatars: SharedAvatars,
     settings: ServerSettings,
+    started_at: OffsetDateTime,
     shutdown: Shutdown,
 }
 
@@ -130,20 +133,21 @@ impl ApiRuntime {
     fn assemble(pool: PgPool, files: Files, settings: ServerSettings, shutdown: Shutdown) -> Self {
         let hub = LiveHub::new();
         let avatars: SharedAvatars = Arc::new(PgAvatars::new(pool.clone(), files.clone()));
-        let config = AttachmentConfig {
-            files,
-            size_limit: settings.upload_limit,
-            events: hub.clone(),
-            shutdown: shutdown.clone(),
-        };
-        let attachments = PgAttachments::new(pool.clone(), config);
-        let stores = tracker_stores(&pool, attachments, hub.clone(), shutdown.clone());
+        let attachments = build_attachments(&pool, files, &settings, (&hub, &shutdown));
+        let stores = tracker_stores(
+            &pool,
+            Arc::clone(&attachments),
+            hub.clone(),
+            shutdown.clone(),
+        );
         Self {
             pool,
+            attachments,
             stores,
             hub,
             avatars,
             settings,
+            started_at: OffsetDateTime::now_utc(),
             shutdown,
         }
     }
@@ -192,7 +196,8 @@ impl ApiRuntime {
         };
         let admin = Arc::new(PgAdmin::new(
             self.pool.clone(),
-            runtime_config(&self.settings),
+            runtime_config(&self.settings, self.started_at),
+            Arc::clone(&self.attachments),
         ));
         Ok(
             workspace_routes(self.stores.clone(), push, channels, events)
@@ -201,14 +206,30 @@ impl ApiRuntime {
     }
 }
 
-fn runtime_config(settings: &ServerSettings) -> RuntimeConfig {
+fn build_attachments(
+    pool: &PgPool,
+    files: Files,
+    settings: &ServerSettings,
+    runtime: (&LiveHub, &Shutdown),
+) -> Arc<PgAttachments> {
+    let config = AttachmentConfig {
+        files,
+        size_limit: settings.upload_limit,
+        events: runtime.0.clone(),
+        shutdown: runtime.1.clone(),
+    };
+    PgAttachments::new(pool.clone(), config)
+}
+
+fn runtime_config(settings: &ServerSettings, started_at: OffsetDateTime) -> RuntimeConfig {
     RuntimeConfig {
         env_registration_mode: settings.mode,
-        upload_limit_mib: settings.upload_limit_mib,
+        env_upload_limit_mib: settings.upload_limit_mib,
         telegram_configured: env::var("TELEGRAM_BOT_TOKEN")
             .is_ok_and(|token| !token.trim().is_empty()),
         vapid_file_configured: env::var("WEB_PUSH_PRIVATE_KEY_FILE")
             .is_ok_and(|path| !path.trim().is_empty()),
+        started_at,
     }
 }
 
