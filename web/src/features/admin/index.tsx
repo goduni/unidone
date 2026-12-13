@@ -29,7 +29,7 @@ export function AdminSection({
 
   if (!isAdmin) {
     return (
-      <section className="admin-shell">
+      <div className="admin-shell">
         <Feedback kind="error">
           {tr(
             "Доступ к этому разделу есть только у администратора инстанса.",
@@ -37,7 +37,7 @@ export function AdminSection({
           )}{" "}
           <a href="/home">{tr("В личный обзор", "Back to overview")}</a>
         </Feedback>
-      </section>
+      </div>
     );
   }
 
@@ -45,7 +45,7 @@ export function AdminSection({
     overview.state.status === "ready" ? overview.state.value?.runtime : null;
 
   return (
-    <section className="admin-shell">
+    <div className="admin-shell">
       <header className="admin-header">
         <div className="admin-header-copy">
           <h1>{tr("Администрирование", "Instance admin")}</h1>
@@ -129,6 +129,6 @@ export function AdminSection({
           }
         </Result>
       )}
-    </section>
+    </div>
   );
 }

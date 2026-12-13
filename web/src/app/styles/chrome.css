@@ -115,7 +115,9 @@
   border-radius: 50%;
   object-fit: cover;
 }
-.nav-name {
+.nav-name,
+.nav-label {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
