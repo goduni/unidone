@@ -137,7 +137,8 @@ mod tests {
         assert_eq!(account["login"], login);
         assert_eq!(account["locale"], "ru");
         assert_eq!(account.get("avatar_url"), Some(&Value::Null));
-        assert_eq!(account.as_object().expect("account fields").len(), 5);
+        assert!(account["is_admin"].is_boolean());
+        assert_eq!(account.as_object().expect("account fields").len(), 6);
     }
 
     async fn sign_in(api: &Router, login: &str, account: &Value) -> String {
