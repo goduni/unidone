@@ -56,6 +56,11 @@ pub async fn api_with_shutdown(database_url: &str, shutdown: watch::Receiver<boo
     build_api(database_url, Shutdown::from_receiver(shutdown)).await
 }
 
+struct UploadLimit {
+    bytes: i64,
+    mib: i64,
+}
+
 struct ServerSettings {
     upload_limit: i64,
     upload_limit_mib: i64,
@@ -64,10 +69,10 @@ struct ServerSettings {
 }
 
 fn load_settings() -> io::Result<ServerSettings> {
-    let (upload_limit, upload_limit_mib) = attachment_upload_limit()?;
+    let limit = attachment_upload_limit()?;
     Ok(ServerSettings {
-        upload_limit,
-        upload_limit_mib,
+        upload_limit: limit.bytes,
+        upload_limit_mib: limit.mib,
         mode: RegistrationMode::from_env()?,
         limiter: AuthRateLimiter::from_env()?,
     })
@@ -284,18 +289,23 @@ fn authentication(
     ))
 }
 
-fn attachment_upload_limit() -> io::Result<(i64, i64)> {
+fn attachment_upload_limit() -> io::Result<UploadLimit> {
     const MIB: i64 = 1024 * 1024;
     let setting = match env::var("ATTACHMENT_UPLOAD_LIMIT_MIB") {
         Ok(setting) => setting,
-        Err(env::VarError::NotPresent) => return Ok((50 * MIB, 50)),
+        Err(env::VarError::NotPresent) => {
+            return Ok(UploadLimit {
+                bytes: 50 * MIB,
+                mib: 50,
+            });
+        }
         Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidInput, error)),
     };
     setting
         .parse::<i64>()
         .ok()
         .filter(|limit| *limit > 0)
-        .and_then(|limit| limit.checked_mul(MIB).map(|bytes| (bytes, limit)))
+        .and_then(|mib| mib.checked_mul(MIB).map(|bytes| UploadLimit { bytes, mib }))
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,

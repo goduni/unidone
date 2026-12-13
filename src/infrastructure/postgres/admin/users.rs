@@ -5,6 +5,7 @@ use crate::application::admin::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest as _, Sha256};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use std::io;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
@@ -187,7 +188,7 @@ fn reset_expiry() -> Result<OffsetDateTime, AdminError> {
         .checked_add(Duration::hours(24))
         .ok_or_else(|| AdminError::Internal {
             operation: "compute password reset expiry",
-            source: Box::new(std::io::Error::other("expiry timestamp overflow")),
+            source: Box::new(io::Error::other("expiry timestamp overflow")),
         })
 }
 
