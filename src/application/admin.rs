@@ -53,6 +53,7 @@ pub(crate) struct StorageStats {
     pub comment_attachment_bytes: i64,
     pub avatar_files: i64,
     pub pending_uploads: i64,
+    pub pending_upload_bytes: i64,
     pub pending_cleanup: i64,
     pub top_users: Vec<StorageConsumer>,
 }
@@ -89,6 +90,7 @@ pub(crate) enum UserFilter {
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub(crate) struct UserFilterCounts {
+    #[sqlx(rename = "total")]
     pub all: i64,
     pub active: i64,
     pub deactivated: i64,
@@ -120,6 +122,7 @@ pub(crate) struct AdminUserRow {
 pub(crate) struct AdminUsersPage {
     pub users: Vec<AdminUserRow>,
     pub counts: UserFilterCounts,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]

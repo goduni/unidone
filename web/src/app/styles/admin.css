@@ -636,6 +636,15 @@
   padding: 0;
 }
 
+.admin-table-note {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--surface-subtle);
+  font-size: var(--type-micro);
+  color: var(--text-muted);
+}
+
 .admin-user-row {
   border-bottom: 1px solid var(--line-subtle);
   transition: background-color var(--ease-state);

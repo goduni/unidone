@@ -72,7 +72,7 @@ impl Auth {
         })
     }
 
-    pub(crate) async fn effective_mode(&self) -> Result<RegistrationMode, AuthError> {
+    async fn effective_mode(&self) -> Result<RegistrationMode, AuthError> {
         Ok(self
             .accounts
             .registration_mode_override()
@@ -275,7 +275,7 @@ impl Auth {
         let hash = self.passwords.hash(request.password).await?;
         let user = User::new(request.profile, hash, SystemTime::now())?;
         let options = InsertAccount {
-            mode,
+            env_mode: self.mode,
             invite_code: request.invite_code.as_deref(),
             locale: request.locale,
         };

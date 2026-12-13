@@ -6,6 +6,8 @@ import {
   registrationPolicyStatus,
 } from "../src/features/admin/api";
 import { pluralCount } from "../src/features/admin/overview-tab";
+import { ApiError, problem } from "../src/shared/http";
+import { setLocale } from "../src/shared/i18n";
 import { accountProfile } from "../src/shared/profile";
 
 describe("admin decoders and formatting", () => {
@@ -48,7 +50,8 @@ describe("admin decoders and formatting", () => {
         comment_attachment_files: 8,
         comment_attachment_bytes: 3_145_728,
         avatar_files: 4,
-        pending_uploads: 0,
+        pending_uploads: 1,
+        pending_upload_bytes: 4096,
         pending_cleanup: 2,
         top_users: [
           {
@@ -75,6 +78,7 @@ describe("admin decoders and formatting", () => {
     });
     expect(parsed.storage.total_files).toBe(42);
     expect(parsed.storage.total_bytes).toBe(18_874_368);
+    expect(parsed.storage.pending_upload_bytes).toBe(4096);
     expect(parsed.storage.top_users[0]?.file_count).toBe(19);
     expect(parsed.runtime.registration_mode_overridden).toBe(true);
   });
@@ -100,8 +104,10 @@ describe("admin decoders and formatting", () => {
         },
       ],
       counts: { all: 1, active: 1, deactivated: 0, admins: 1, bots: 0 },
+      truncated: false,
     });
     expect(page.users[0]?.file_count).toBe(5);
+    expect(page.truncated).toBe(false);
 
     const reset = issuedPasswordReset({
       token: "abc123",
@@ -139,5 +145,20 @@ describe("admin decoders and formatting", () => {
     expect(
       pluralCount(4, ["файл", "файла", "файлов"], ["file", "files"], "en"),
     ).toBe("4 files");
+  });
+
+  test("problem() localizes admin and password-reset error codes", () => {
+    setLocale("ru");
+    expect(
+      problem(new ApiError(409, "last_admin_required", "raw english")),
+    ).toContain("активный администратор");
+    expect(
+      problem(new ApiError(404, "invalid_reset_token", "raw english")),
+    ).toContain("недействительна");
+    setLocale("en");
+    expect(problem(new ApiError(422, "bot_cannot_be_admin", "raw"))).toContain(
+      "AI agents",
+    );
+    setLocale("ru");
   });
 });

@@ -1,12 +1,13 @@
 use crate::{
     application::{
         auth::{
-            AcceptedInvite, AuthError, InvitePreview, InvitePreviewSpace, InviteProject,
-            RegistrationMode,
+            AcceptedInvite, AccountRole, AuthError, InvitePreview, InvitePreviewSpace,
+            InviteProject, RegistrationMode,
         },
         events::LiveHub,
     },
     infrastructure::postgres::{
+        accounts::load_registration_mode_override,
         cleanup_queue::Tx,
         inbox_dispatch::team::{MembershipNotice, MembershipScope, membership_changed},
     },
@@ -17,17 +18,11 @@ use uuid::Uuid;
 
 const BOOTSTRAP_LOCK_KEY: i64 = 78_912_345;
 
-type RegistrationOutcome = Result<(AccountPrivilege, Option<ConsumedInvite>), AuthError>;
+type RegistrationOutcome = Result<(AccountRole, Option<ConsumedInvite>), AuthError>;
 type GrantedMembership = Result<Option<(Uuid, Vec<Uuid>)>, AuthError>;
 type SpaceScope = Result<(Uuid, String, String), AuthError>;
 type CodeDigest = Result<Vec<u8>, AuthError>;
 type AcceptTxOutcome = Result<(AcceptedInvite, Vec<Uuid>), AuthError>;
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::infrastructure::postgres::accounts) enum AccountPrivilege {
-    Admin,
-    Standard,
-}
 
 #[derive(FromRow)]
 pub(in crate::infrastructure::postgres::accounts) struct ConsumedInvite {
@@ -73,19 +68,22 @@ struct GrantContext<'role> {
 
 pub(in crate::infrastructure::postgres::accounts) async fn authorize_registration(
     tx: &mut Tx,
-    mode: RegistrationMode,
+    env_mode: RegistrationMode,
     invite_code: Option<&str>,
 ) -> RegistrationOutcome {
     if !lock_and_check_existing_users(tx).await? {
-        return Ok((AccountPrivilege::Admin, None));
+        return Ok((AccountRole::Admin, None));
     }
+    let effective = load_registration_mode_override(&mut **tx)
+        .await
+        .map_err(AuthError::internal("load registration mode override"))?
+        .unwrap_or(env_mode);
     let trimmed = invite_code.map(str::trim).filter(|code| !code.is_empty());
-    match (mode, trimmed) {
-        (RegistrationMode::Open | RegistrationMode::Invite, Some(code)) => Ok((
-            AccountPrivilege::Standard,
-            Some(consume_invite(tx, code).await?),
-        )),
-        (RegistrationMode::Open, None) => Ok((AccountPrivilege::Standard, None)),
+    match (effective, trimmed) {
+        (RegistrationMode::Open | RegistrationMode::Invite, Some(code)) => {
+            Ok((AccountRole::Standard, Some(consume_invite(tx, code).await?)))
+        }
+        (RegistrationMode::Open, None) => Ok((AccountRole::Standard, None)),
         (RegistrationMode::Invite, None) => Err(AuthError::InvalidInvite),
         (RegistrationMode::Closed, _) => Err(AuthError::RegistrationClosed),
     }

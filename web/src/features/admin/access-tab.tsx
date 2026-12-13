@@ -163,7 +163,7 @@ export function AccessTab({
           </span>
           {runtime.registration_mode_overridden && (
             <span className="admin-pill" data-tone="accent">
-              {tr("Переопределено в админке", "Overridden in admin")}
+              {tr("Переопределено на сервере", "Overridden on server")}
             </span>
           )}
         </div>

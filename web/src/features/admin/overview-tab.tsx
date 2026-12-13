@@ -51,7 +51,7 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
     <div className="admin-overview">
       <section
         className="admin-pulse"
-        aria-label={tr("Ключевые показатели инстанса", "Instance metrics")}
+        aria-label={tr("Ключевые показатели сервера", "Server metrics")}
       >
         <div className="admin-pulse-cell">
           <span className="admin-pulse-label">
@@ -61,7 +61,7 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
           <span className="admin-pulse-sub">
             {tr(
               "{admins} адм. · {bots} ИИ · {deactivated} откл.",
-              "{admins} admins · {bots} AI · {deactivated} inactive",
+              "{admins} admins · {bots} AI · {deactivated} deactivated",
               {
                 admins: users.admins,
                 bots: users.bots,
@@ -73,7 +73,7 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
 
         <div className="admin-pulse-cell">
           <span className="admin-pulse-label">
-            {tr("Пространства и задачи", "Workspaces & tasks")}
+            {tr("Пространства и задачи", "Spaces & tasks")}
           </span>
           <strong className="admin-pulse-value">{workspace.tasks}</strong>
           <span className="admin-pulse-sub">
@@ -122,6 +122,11 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
             data-tone={pendingTotal > 0 ? "warm" : "good"}
           >
             {pendingTotal === 0 ? tr("Чисто", "Clear") : pendingTotal}
+            {storage.pending_upload_bytes > 0 && (
+              <span className="admin-pulse-unit">
+                {fileSize(storage.pending_upload_bytes)}
+              </span>
+            )}
           </strong>
           <span className="admin-pulse-sub">
             {tr(
@@ -262,7 +267,7 @@ export function OverviewTab({ overview }: { overview: InstanceOverview }) {
                           )}
                           {!consumer.is_active && (
                             <span className="admin-pill" data-tone="muted">
-                              {tr("Откл.", "Inactive")}
+                              {tr("Откл.", "Deactivated")}
                             </span>
                           )}
                         </span>

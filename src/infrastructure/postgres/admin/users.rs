@@ -1,3 +1,4 @@
+use super::USER_COUNTS_SQL;
 use crate::application::admin::{
     AdminError, AdminUserRow, AdminUsersPage, IssuedPasswordReset, RevokedSessions, UserFilter,
     UserFilterCounts, UserUpdate,
@@ -9,15 +10,9 @@ use std::io;
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-const FILTER_COUNTS_SQL: &str = "SELECT
-    count(*)::bigint AS all,
-    count(*) FILTER (WHERE is_active AND NOT is_bot)::bigint AS active,
-    count(*) FILTER (WHERE NOT is_active)::bigint AS deactivated,
-    count(*) FILTER (WHERE is_active AND is_admin AND NOT is_bot)::bigint AS admins,
-    count(*) FILTER (WHERE is_bot)::bigint AS bots
-FROM users";
+const MAX_USERS_PAGE: usize = 500;
 
-const USER_ROW_BY_ID_SQL: &str = "SELECT
+const USERS_SELECT_SQL: &str = "SELECT
     u.id,
     u.name,
     u.login,
@@ -34,26 +29,8 @@ const USER_ROW_BY_ID_SQL: &str = "SELECT
     (SELECT COALESCE(SUM(a.size_bytes), 0)::bigint FROM task_attachments a WHERE a.uploaded_by = u.id) AS storage_bytes,
     (SELECT count(*)::bigint FROM space_members sm WHERE sm.user_id = u.id) AS spaces_count
 FROM users u
-WHERE u.id = $1";
-
-const LIST_USERS_SQL: &str = "SELECT
-    u.id,
-    u.name,
-    u.login,
-    u.email,
-    u.avatar_url,
-    u.is_active,
-    u.is_admin,
-    u.is_bot,
-    u.created_at,
-    u.last_seen_at,
-    (SELECT count(*)::bigint FROM sessions s WHERE s.user_id = u.id AND s.expires_at > statement_timestamp()) AS active_sessions,
-    ((SELECT count(*)::bigint FROM task_attachments a WHERE a.uploaded_by = u.id)
-        + CASE WHEN u.avatar_url LIKE '/api/avatars/%' THEN 1 ELSE 0 END)::bigint AS file_count,
-    (SELECT COALESCE(SUM(a.size_bytes), 0)::bigint FROM task_attachments a WHERE a.uploaded_by = u.id) AS storage_bytes,
-    (SELECT count(*)::bigint FROM space_members sm WHERE sm.user_id = u.id) AS spaces_count
-FROM users u
-WHERE ($1 = 'all'
+WHERE ($3::uuid IS NULL OR u.id = $3)
+  AND ($1 = 'all'
     OR ($1 = 'active' AND u.is_active AND NOT u.is_bot)
     OR ($1 = 'deactivated' AND NOT u.is_active)
     OR ($1 = 'admins' AND u.is_active AND u.is_admin AND NOT u.is_bot)
@@ -63,7 +40,7 @@ WHERE ($1 = 'all'
     OR lower(u.login) LIKE $2 ESCAPE '\\'
     OR lower(COALESCE(u.email, '')) LIKE $2 ESCAPE '\\')
 ORDER BY u.is_admin DESC, u.is_active DESC, u.is_bot ASC, u.created_at DESC, u.id
-LIMIT 500";
+LIMIT 501";
 
 #[derive(Clone, Copy)]
 struct NextFlags {
@@ -92,23 +69,33 @@ struct LockedUser {
     is_bot: bool,
 }
 
+async fn load_filter_counts(pool: &PgPool) -> Result<UserFilterCounts, AdminError> {
+    sqlx::query_as(USER_COUNTS_SQL)
+        .fetch_one(pool)
+        .await
+        .map_err(AdminError::internal("load admin user filter counts"))
+}
+
 pub(super) async fn list(
     pool: &PgPool,
     query: Option<&str>,
     filter: UserFilter,
 ) -> Result<AdminUsersPage, AdminError> {
-    let counts: UserFilterCounts = sqlx::query_as(FILTER_COUNTS_SQL)
-        .fetch_one(pool)
-        .await
-        .map_err(AdminError::internal("load admin user filter counts"))?;
-    let pattern = search_pattern(query);
-    let users: Vec<AdminUserRow> = sqlx::query_as(LIST_USERS_SQL)
+    let counts = load_filter_counts(pool).await?;
+    let mut users: Vec<AdminUserRow> = sqlx::query_as(USERS_SELECT_SQL)
         .bind(filter_key(filter))
-        .bind(pattern)
+        .bind(search_pattern(query))
+        .bind(Option::<Uuid>::None)
         .fetch_all(pool)
         .await
         .map_err(AdminError::internal("list admin users"))?;
-    Ok(AdminUsersPage { users, counts })
+    let truncated = users.len() > MAX_USERS_PAGE;
+    users.truncate(MAX_USERS_PAGE);
+    Ok(AdminUsersPage {
+        users,
+        counts,
+        truncated,
+    })
 }
 
 pub(super) async fn update(
@@ -122,7 +109,6 @@ pub(super) async fn update(
     }
     let failure = AdminError::internal("update user account");
     let mut tx = pool.begin().await.map_err(&failure)?;
-    require_admin_tx(&mut tx, actor).await?;
     apply_user_update(&mut tx, actor, target, patch).await?;
     let updated = load_user_row(&mut tx, target).await?;
     tx.commit().await.map_err(failure)?;
@@ -134,17 +120,11 @@ pub(super) async fn revoke_sessions(
     target: Uuid,
 ) -> Result<RevokedSessions, AdminError> {
     ensure_user_exists(pool, target).await?;
-    let failure = AdminError::internal("revoke user sessions");
     let outcome = sqlx::query("DELETE FROM sessions WHERE user_id = $1")
         .bind(target)
         .execute(pool)
         .await
-        .map_err(&failure)?;
-    let _ = sqlx::query("DELETE FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL")
-        .bind(target)
-        .execute(pool)
-        .await
-        .map_err(failure)?;
+        .map_err(AdminError::internal("revoke user sessions"))?;
     Ok(RevokedSessions {
         revoked_sessions: outcome.rows_affected(),
     })
@@ -231,17 +211,27 @@ async fn store_reset_token(pool: &PgPool, record: &ResetRecord<'_>) -> Result<()
     tx.commit().await.map_err(failure)
 }
 
-async fn require_admin_tx(
+async fn lock_actor_target_and_admins(
     tx: &mut Transaction<'_, Postgres>,
     actor: Uuid,
-) -> Result<(), AdminError> {
-    let allowed: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND is_active AND is_admin AND NOT is_bot)",
+    target: Uuid,
+) -> Result<Vec<LockedUser>, AdminError> {
+    sqlx::query_as(
+        "SELECT id, is_active, is_admin, is_bot FROM users
+         WHERE id IN ($1, $2) OR (is_admin AND is_active AND NOT is_bot)
+         ORDER BY id FOR UPDATE",
     )
     .bind(actor)
-    .fetch_one(&mut **tx)
+    .bind(target)
+    .fetch_all(&mut **tx)
     .await
-    .map_err(AdminError::internal("verify server administrator"))?;
+    .map_err(AdminError::internal("lock user and active admins"))
+}
+
+fn ensure_locked_admin(locked: &[LockedUser], actor: Uuid) -> Result<(), AdminError> {
+    let allowed = locked
+        .iter()
+        .any(|row| row.id == actor && row.is_active && row.is_admin && !row.is_bot);
     if allowed {
         Ok(())
     } else {
@@ -249,19 +239,20 @@ async fn require_admin_tx(
     }
 }
 
-async fn lock_target_and_admins(
-    tx: &mut Transaction<'_, Postgres>,
-    target: Uuid,
-) -> Result<Vec<LockedUser>, AdminError> {
-    sqlx::query_as(
-        "SELECT id, is_active, is_admin, is_bot FROM users
-         WHERE id = $1 OR (is_admin AND is_active AND NOT is_bot)
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(target)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(AdminError::internal("lock user and active admins"))
+const fn compute_next_flags(current: &LockedUser, patch: UserUpdate) -> NextFlags {
+    let active = match patch.active {
+        Some(flag) => flag,
+        None => current.is_active,
+    };
+    let admin = if active {
+        match patch.admin {
+            Some(flag) => flag,
+            None => current.is_admin,
+        }
+    } else {
+        false
+    };
+    NextFlags { active, admin }
 }
 
 async fn apply_user_update(
@@ -270,15 +261,13 @@ async fn apply_user_update(
     target: Uuid,
     patch: UserUpdate,
 ) -> Result<(), AdminError> {
-    let locked = lock_target_and_admins(tx, target).await?;
+    let locked = lock_actor_target_and_admins(tx, actor, target).await?;
+    ensure_locked_admin(&locked, actor)?;
     let current = locked
         .iter()
         .find(|row| row.id == target)
         .ok_or(AdminError::UserNotFound)?;
-    let next = NextFlags {
-        active: patch.active.unwrap_or(current.is_active),
-        admin: patch.admin.unwrap_or(current.is_admin),
-    };
+    let next = compute_next_flags(current, patch);
     validate_user_transition(actor, current, next, &locked)?;
     persist_user_flags(tx, target, next).await
 }
@@ -357,8 +346,10 @@ async fn load_user_row(
     tx: &mut Transaction<'_, Postgres>,
     target: Uuid,
 ) -> Result<AdminUserRow, AdminError> {
-    sqlx::query_as(USER_ROW_BY_ID_SQL)
-        .bind(target)
+    sqlx::query_as(USERS_SELECT_SQL)
+        .bind("all")
+        .bind("")
+        .bind(Some(target))
         .fetch_optional(&mut **tx)
         .await
         .map_err(AdminError::internal("reload updated user"))?

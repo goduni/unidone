@@ -19,9 +19,11 @@ use crate::{
     domain::locale::Locale,
 };
 use async_trait::async_trait;
-use invites::AccountPrivilege;
 use sha2::{Digest as _, Sha256};
-use sqlx::{FromRow, PgPool, Row as _, postgres::PgRow, types::time::OffsetDateTime};
+use sqlx::{
+    Error as SqlxError, FromRow, PgExecutor, PgPool, Row as _, postgres::PgRow,
+    types::time::OffsetDateTime,
+};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -94,14 +96,9 @@ impl Accounts for PgAccounts {
     }
 
     async fn registration_mode_override(&self) -> Result<Option<RegistrationMode>, AuthError> {
-        let raw: Option<Option<String>> =
-            sqlx::query_scalar("SELECT registration_mode FROM instance_settings WHERE singleton")
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(AuthError::internal("load registration mode override"))?;
-        Ok(raw
-            .flatten()
-            .and_then(|mode| RegistrationMode::parse(&mode)))
+        load_registration_mode_override(&self.pool)
+            .await
+            .map_err(AuthError::internal("load registration mode override"))
     }
 
     async fn preview_password_reset(&self, token: &str) -> Result<PasswordResetPreview, AuthError> {
@@ -296,20 +293,16 @@ impl Accounts for PgAccounts {
             .begin()
             .await
             .map_err(AuthError::internal("begin account registration"))?;
-        let (privilege, consumed) =
-            invites::authorize_registration(&mut tx, options.mode, options.invite_code).await?;
+        let (role, consumed) =
+            invites::authorize_registration(&mut tx, options.env_mode, options.invite_code).await?;
         claim_user_avatar(&mut tx, user).await?;
-        insert_user_row(&mut tx, user, privilege, options.locale).await?;
+        insert_user_row(&mut tx, user, role, options.locale).await?;
         let granted = apply_consumed_invite(&mut tx, user.id(), consumed.as_ref()).await?;
         tx.commit()
             .await
             .map_err(AuthError::internal("commit account registration"))?;
         broadcast_registration_grants(&self.events, user.id(), granted);
-        Ok(if privilege == AccountPrivilege::Admin {
-            AccountRole::Admin
-        } else {
-            AccountRole::Standard
-        })
+        Ok(role)
     }
 
     async fn by_login(&self, login: &str) -> Result<Option<User>, AuthError> {
@@ -437,7 +430,7 @@ const INSERT_USER: &str = "INSERT INTO users (id, name, login, avatar_url, email
 async fn insert_user_row(
     tx: &mut super::cleanup_queue::Tx,
     user: &User,
-    privilege: AccountPrivilege,
+    role: AccountRole,
     locale: Locale,
 ) -> Result<(), AuthError> {
     let profile = user.profile();
@@ -448,13 +441,25 @@ async fn insert_user_row(
         .bind(&profile.avatar_url)
         .bind(&profile.email)
         .bind(user.password_hash())
-        .bind(privilege == AccountPrivilege::Admin)
+        .bind(role == AccountRole::Admin)
         .bind(locale.as_str())
         .bind(OffsetDateTime::from(user.created_at()))
         .execute(&mut **tx)
         .await
         .map_err(|error| profile_error("register account", error))?;
     Ok(())
+}
+
+pub(super) async fn load_registration_mode_override<'exec, Exec: PgExecutor<'exec>>(
+    exec: Exec,
+) -> Result<Option<RegistrationMode>, SqlxError> {
+    let raw: Option<Option<String>> =
+        sqlx::query_scalar("SELECT registration_mode FROM instance_settings WHERE singleton")
+            .fetch_optional(exec)
+            .await?;
+    Ok(raw
+        .flatten()
+        .and_then(|mode| RegistrationMode::parse(&mode)))
 }
 
 impl Drop for PgAccounts {

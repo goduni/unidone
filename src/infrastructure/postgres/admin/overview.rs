@@ -1,9 +1,10 @@
-use crate::application::{
-    admin::{
+use super::USER_COUNTS_SQL;
+use crate::{
+    application::admin::{
         AdminError, InstanceOverview, RuntimeConfig, RuntimeStatus, StorageConsumer, StorageStats,
         UserStats, WorkspaceStats,
     },
-    auth::RegistrationMode,
+    infrastructure::postgres::accounts::load_registration_mode_override,
 };
 use sqlx::{FromRow, PgPool};
 
@@ -33,16 +34,9 @@ struct StorageTotals {
     comment_attachment_bytes: i64,
     avatar_files: i64,
     pending_uploads: i64,
+    pending_upload_bytes: i64,
     pending_cleanup: i64,
 }
-
-const USER_STATS_SQL: &str = "SELECT
-    count(*)::bigint AS total,
-    count(*) FILTER (WHERE is_active AND NOT is_bot)::bigint AS active,
-    count(*) FILTER (WHERE NOT is_active AND NOT is_bot)::bigint AS deactivated,
-    count(*) FILTER (WHERE is_active AND is_admin AND NOT is_bot)::bigint AS admins,
-    count(*) FILTER (WHERE is_bot AND is_active)::bigint AS bots
-FROM users";
 
 const WORKSPACE_STATS_SQL: &str = "SELECT
     (SELECT count(*)::bigint FROM spaces) AS spaces,
@@ -58,11 +52,18 @@ const STORAGE_STATS_SQL: &str = "SELECT
     (SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM task_attachments WHERE comment_id IS NOT NULL) AS comment_attachment_bytes,
     (
         (SELECT count(*)::bigint FROM users WHERE avatar_url LIKE '/api/avatars/%') +
-        (SELECT count(*)::bigint FROM spaces WHERE avatar_url LIKE '/api/avatars/%') +
-        (SELECT count(*)::bigint FROM projects WHERE avatar_url LIKE '/api/avatars/%')
+        (SELECT count(*)::bigint FROM spaces WHERE avatar_url LIKE '/api/space-avatars/%') +
+        (SELECT count(*)::bigint FROM projects WHERE avatar_url LIKE '/api/project-avatars/%')
     ) AS avatar_files,
-    (SELECT count(*)::bigint FROM attachment_uploads) AS pending_uploads,
-    (SELECT count(*)::bigint FROM attachment_cleanup) AS pending_cleanup";
+    (
+        (SELECT count(*)::bigint FROM attachment_uploads) +
+        (SELECT count(*)::bigint FROM attachment_cleanup WHERE avatar_pending)
+    ) AS pending_uploads,
+    (SELECT COALESCE(SUM(size_bytes), 0)::bigint FROM attachment_uploads) AS pending_upload_bytes,
+    (SELECT count(*)::bigint FROM attachment_cleanup c
+     WHERE NOT c.avatar_pending
+       AND NOT EXISTS (SELECT 1 FROM attachment_uploads u WHERE u.storage_key = c.storage_key)
+    ) AS pending_cleanup";
 
 const TOP_CONSUMERS_SQL: &str = "SELECT
     u.id AS user_id,
@@ -97,7 +98,7 @@ pub(super) async fn load(
 }
 
 async fn load_users(pool: &PgPool) -> Result<UserStats, AdminError> {
-    let totals: UserTotals = sqlx::query_as(USER_STATS_SQL)
+    let totals: UserTotals = sqlx::query_as(USER_COUNTS_SQL)
         .fetch_one(pool)
         .await
         .map_err(AdminError::internal("load admin user stats"))?;
@@ -157,24 +158,16 @@ const fn build_storage_stats(
         comment_attachment_bytes: totals.comment_attachment_bytes,
         avatar_files: totals.avatar_files,
         pending_uploads: totals.pending_uploads,
+        pending_upload_bytes: totals.pending_upload_bytes,
         pending_cleanup: totals.pending_cleanup,
         top_users,
     }
 }
 
-async fn load_mode_override(pool: &PgPool) -> Result<Option<RegistrationMode>, AdminError> {
-    let raw_mode: Option<Option<String>> =
-        sqlx::query_scalar("SELECT registration_mode FROM instance_settings WHERE singleton")
-            .fetch_optional(pool)
-            .await
-            .map_err(AdminError::internal("load instance registration override"))?;
-    Ok(raw_mode
-        .flatten()
-        .and_then(|mode| RegistrationMode::parse(&mode)))
-}
-
 async fn load_runtime(pool: &PgPool, runtime: RuntimeConfig) -> Result<RuntimeStatus, AdminError> {
-    let overridden = load_mode_override(pool).await?;
+    let overridden = load_registration_mode_override(pool)
+        .await
+        .map_err(AdminError::internal("load instance registration override"))?;
     let has_db_vapid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM web_push_vapid_keys)")
         .fetch_one(pool)
         .await

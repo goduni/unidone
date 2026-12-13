@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use uuid::Uuid;
 
 pub(crate) struct InsertAccount<'invite> {
-    pub mode: RegistrationMode,
+    pub env_mode: RegistrationMode,
     pub invite_code: Option<&'invite str>,
     pub locale: Locale,
 }

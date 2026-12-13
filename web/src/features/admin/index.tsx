@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTr } from "../../shared/i18n";
 import { Result, useRead } from "../../shared/read";
 import { Feedback, Icon, IconButton } from "../../shared/ui";
@@ -21,18 +21,24 @@ export function AdminSection({
   invitesSlot: ReactNode;
 }) {
   const { tr } = useTr();
+  const [refreshTick, setRefreshTick] = useState(0);
   const overview = useRead(
     isAdmin ? `admin:overview:${accountId}` : "",
     (signal) => (isAdmin ? fetchOverview(signal) : Promise.resolve(null)),
     isAdmin,
   );
 
+  function refreshAll() {
+    overview.reload();
+    setRefreshTick((tick) => tick + 1);
+  }
+
   if (!isAdmin) {
     return (
       <div className="admin-shell">
         <Feedback kind="error">
           {tr(
-            "Доступ к этому разделу есть только у администратора инстанса.",
+            "Доступ к этому разделу есть только у администратора сервера.",
             "Only a server administrator can access this section.",
           )}{" "}
           <a href="/home">{tr("В личный обзор", "Back to overview")}</a>
@@ -48,11 +54,11 @@ export function AdminSection({
     <div className="admin-shell">
       <header className="admin-header">
         <div className="admin-header-copy">
-          <h1>{tr("Администрирование", "Instance admin")}</h1>
+          <h1>{tr("Администрирование", "Server admin")}</h1>
           <p>
             {tr(
               "Управление пользователями, квотой S3 и политикой доступа этого сервера.",
-              "Manage users, S3 storage, and registration policy for this instance.",
+              "Manage users, S3 storage, and registration policy for this server.",
             )}
           </p>
         </div>
@@ -80,7 +86,7 @@ export function AdminSection({
           <IconButton
             icon="refresh"
             label={tr("Обновить данные", "Refresh")}
-            onClick={overview.reload}
+            onClick={refreshAll}
           />
         </div>
       </header>
@@ -105,12 +111,16 @@ export function AdminSection({
           aria-current={tab === "access" ? "page" : undefined}
         >
           <Icon name="key" size={14} />
-          {tr("Доступ и инвайты", "Access & invites")}
+          {tr("Доступ и приглашения", "Access & invites")}
         </a>
       </nav>
 
       {tab === "users" ? (
-        <UsersTab accountId={accountId} onStatsChanged={overview.reload} />
+        <UsersTab
+          accountId={accountId}
+          refreshTick={refreshTick}
+          onStatsChanged={overview.reload}
+        />
       ) : (
         <Result data={overview}>
           {(loaded) =>

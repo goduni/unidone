@@ -100,7 +100,7 @@ export function Session({
       <ResetPassword
         token={initialResetTokenFromUrl()}
         onBackToLanding={backToLanding}
-        onDone={() => openAuth("login")}
+        onDone={() => location.replace("/login")}
       />
     ) : guestRoute === "landing" && landing ? (
       landing(openAuth)
@@ -138,6 +138,7 @@ export function Session({
         }}
       />
     );
+  if (guestRoute === "reset") return guest;
   return (
     <Result data={data}>
       {(user) => (user ? children(user, data.reload) : guest)}

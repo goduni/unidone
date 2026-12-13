@@ -9,8 +9,7 @@ use crate::{
     infrastructure::postgres::cleanup_queue::Tx,
 };
 pub(super) use redemption::{
-    AccountPrivilege, ConsumedInvite, accept, apply_registration_invite, authorize_registration,
-    preview,
+    ConsumedInvite, accept, apply_registration_invite, authorize_registration, preview,
 };
 use sha2::{Digest as _, Sha256};
 use sqlx::{FromRow, PgPool};

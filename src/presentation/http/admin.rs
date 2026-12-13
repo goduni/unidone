@@ -1,5 +1,5 @@
 use super::{
-    extract::{Input, Path},
+    extract::{Input, Path, Query},
     session::CurrentAccount,
 };
 use crate::{
@@ -16,7 +16,6 @@ use crate::{
 };
 use axum::{
     Extension, Json, Router,
-    extract::Query,
     routing::{get, patch, post},
 };
 use serde::Deserialize;

@@ -51,6 +51,7 @@ export const instanceOverview = object({
     comment_attachment_bytes: num,
     avatar_files: num,
     pending_uploads: num,
+    pending_upload_bytes: num,
     pending_cleanup: num,
     top_users: list(storageConsumer),
   }),
@@ -95,6 +96,7 @@ export const adminUsersPage = object({
     admins: num,
     bots: num,
   }),
+  truncated: bool,
 });
 
 export type AdminUsersPage = ReturnType<typeof adminUsersPage>;

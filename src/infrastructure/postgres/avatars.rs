@@ -331,9 +331,7 @@ const LOCK_BOT_AVATAR: &str = "SELECT avatar_url FROM users
 const USER_VISIBLE: &str = "SELECT EXISTS(SELECT FROM users u WHERE u.id=$1 AND u.avatar_url=$3 AND
     (u.id=$2
      OR EXISTS(SELECT FROM space_members a JOIN space_members b USING(space_id) WHERE a.user_id=u.id AND b.user_id=$2)
-     OR (u.is_bot AND (
-         EXISTS(SELECT FROM users a WHERE a.id=$2 AND a.is_active AND NOT a.is_bot AND a.is_admin)
-         OR (u.created_by=$2 AND EXISTS(SELECT FROM space_members sm WHERE sm.user_id=$2 AND sm.role IN ('owner','administrator')))
-     ))))";
+     OR EXISTS(SELECT FROM users a WHERE a.id=$2 AND a.is_active AND NOT a.is_bot AND a.is_admin)
+     OR (u.is_bot AND u.created_by=$2 AND EXISTS(SELECT FROM space_members sm WHERE sm.user_id=$2 AND sm.role IN ('owner','administrator')))))";
 const SPACE_VISIBLE: &str = "SELECT EXISTS(SELECT FROM spaces s JOIN space_members m ON m.space_id=s.id WHERE s.id=$1 AND m.user_id=$2 AND s.avatar_url=$3)";
 const PROJECT_VISIBLE: &str = "SELECT EXISTS(SELECT FROM projects p JOIN project_members m ON m.project_id=p.id JOIN space_members s ON s.space_id=p.space_id AND s.user_id=m.user_id WHERE p.id=$1 AND m.user_id=$2 AND p.avatar_url=$3)";

@@ -11,6 +11,14 @@ use crate::application::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+pub(super) const USER_COUNTS_SQL: &str = "SELECT
+    count(*)::bigint AS total,
+    count(*) FILTER (WHERE is_active AND NOT is_bot)::bigint AS active,
+    count(*) FILTER (WHERE NOT is_active)::bigint AS deactivated,
+    count(*) FILTER (WHERE is_active AND is_admin AND NOT is_bot)::bigint AS admins,
+    count(*) FILTER (WHERE is_bot)::bigint AS bots
+FROM users";
+
 pub(crate) struct PgAdmin {
     pool: PgPool,
     runtime: RuntimeConfig,
@@ -78,7 +86,7 @@ impl PgAdmin {
     }
 }
 
-pub(super) async fn require_admin(pool: &PgPool, actor: Uuid) -> Result<(), AdminError> {
+async fn require_admin(pool: &PgPool, actor: Uuid) -> Result<(), AdminError> {
     let allowed: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM users WHERE id = $1 AND is_active AND is_admin AND NOT is_bot)",
     )

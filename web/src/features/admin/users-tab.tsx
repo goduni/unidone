@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { hasPopover, useActionPopup } from "../../shared/action-popup";
 import { fileSize } from "../../shared/file-size";
 import { problem } from "../../shared/http";
@@ -55,16 +55,90 @@ type ResetDialogState = {
   issued: IssuedPasswordReset;
 };
 
+type ConfirmSpec = {
+  changes: { is_active?: boolean; is_admin?: boolean };
+  title: string;
+  body: string;
+  actionLabel: string;
+  variant: "primary" | "danger";
+};
+
+function describeConfirm(
+  action: ConfirmAction,
+  tr: ReturnType<typeof useTr>["tr"],
+): ConfirmSpec {
+  const login = action.user.login;
+  switch (action.kind) {
+    case "deactivate":
+      return {
+        changes: { is_active: false },
+        title: tr("Деактивировать @{login}?", "Deactivate @{login}?", {
+          login,
+        }),
+        body: tr(
+          "Аккаунт потеряет доступ к серверу: все активные сессии, API-токены, OAuth-подключения и права администратора будут отозваны. История задач и комментариев сохранится.",
+          "This account will lose server access immediately: all active sessions, API tokens, OAuth connections, and server admin rights will be revoked. Past task and comment history is preserved.",
+        ),
+        actionLabel: tr("Деактивировать", "Deactivate"),
+        variant: "danger",
+      };
+    case "reactivate":
+      return {
+        changes: { is_active: true },
+        title: tr("Восстановить @{login}?", "Reactivate @{login}?", { login }),
+        body: tr(
+          "Пользователь снова сможет войти со своим паролем и работать в своих пространствах.",
+          "This user will be able to sign in again and access their spaces.",
+        ),
+        actionLabel: tr("Восстановить", "Reactivate"),
+        variant: "primary",
+      };
+    case "promote":
+      return {
+        changes: { is_admin: true },
+        title: tr(
+          "Назначить @{login} администратором?",
+          "Grant server admin to @{login}?",
+          { login },
+        ),
+        body: tr(
+          "Пользователь получит доступ к разделу «Администрирование»: сможет управлять аккаунтами, приглашениями и политикой регистрации.",
+          "This user will gain access to Server Admin to manage accounts, invites, and registration policy.",
+        ),
+        actionLabel: tr("Назначить админом", "Grant admin"),
+        variant: "primary",
+      };
+    case "demote":
+      return {
+        changes: { is_admin: false },
+        title: tr(
+          "Снять права администратора у @{login}?",
+          "Remove server admin from @{login}?",
+          { login },
+        ),
+        body: tr(
+          "Пользователь потеряет доступ к разделу «Администрирование», но сохранит все свои роли в пространствах и проектах.",
+          "This user will lose access to Server Admin while keeping their space and project roles.",
+        ),
+        actionLabel: tr("Снять права", "Remove admin"),
+        variant: "danger",
+      };
+  }
+}
+
 export function UsersTab({
   accountId,
+  refreshTick,
   onStatsChanged,
 }: {
   accountId: string;
+  refreshTick: number;
   onStatsChanged: () => void;
 }) {
   const { locale, tr } = useTr();
   const [filter, setFilter] = useState<UserFilter>("all");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
   const [resetDialog, setResetDialog] = useState<ResetDialogState | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -72,27 +146,29 @@ export function UsersTab({
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === debouncedQuery) return;
+    const timer = setTimeout(() => setDebouncedQuery(trimmed), 250);
+    return () => clearTimeout(timer);
+  }, [query, debouncedQuery]);
+
   const data = useRead(
-    `admin:users:${filter}:${query.trim()}`,
-    (signal) => fetchUsers(filter, query, signal),
+    `admin:users:${filter}:${debouncedQuery}`,
+    (signal) => fetchUsers(filter, debouncedQuery, signal),
     true,
+    refreshTick,
   );
 
+  const confirmSpec = confirm ? describeConfirm(confirm, tr) : null;
+
   async function runConfirm() {
-    if (!confirm || actionBusy) return;
+    if (!confirm || !confirmSpec || actionBusy) return;
     setActionBusy(true);
     setActionError("");
     setNotice("");
     try {
-      const changes =
-        confirm.kind === "deactivate"
-          ? { is_active: false }
-          : confirm.kind === "reactivate"
-            ? { is_active: true }
-            : confirm.kind === "promote"
-              ? { is_admin: true }
-              : { is_admin: false };
-      await patchAdminUser(accountId, confirm.user.id, changes);
+      await patchAdminUser(accountId, confirm.user.id, confirmSpec.changes);
       setConfirm(null);
       data.reload();
       onStatsChanged();
@@ -151,7 +227,7 @@ export function UsersTab({
   const filterTabs: readonly { key: UserFilter; label: string }[] = [
     { key: "all", label: tr("Все", "All") },
     { key: "active", label: tr("Активные", "Active") },
-    { key: "deactivated", label: tr("Отключённые", "Inactive") },
+    { key: "deactivated", label: tr("Отключённые", "Deactivated") },
     { key: "admins", label: tr("Админы", "Admins") },
     { key: "bots", label: tr("ИИ-агенты", "AI agents") },
   ];
@@ -245,34 +321,22 @@ export function UsersTab({
                   />
                 ))}
               </ul>
+              {page.truncated && (
+                <p className="admin-table-note">
+                  {tr(
+                    "Показаны первые 500 аккаунтов. Уточните поиск или фильтр.",
+                    "Showing the first 500 accounts. Narrow your search or filter.",
+                  )}
+                </p>
+              )}
             </div>
           )
         }
       </Result>
 
-      {confirm && (
+      {confirm && confirmSpec && (
         <Dialog
-          title={
-            confirm.kind === "deactivate"
-              ? tr("Деактивировать @{login}?", "Deactivate @{login}?", {
-                  login: confirm.user.login,
-                })
-              : confirm.kind === "reactivate"
-                ? tr("Восстановить @{login}?", "Reactivate @{login}?", {
-                    login: confirm.user.login,
-                  })
-                : confirm.kind === "promote"
-                  ? tr(
-                      "Назначить @{login} администратором?",
-                      "Grant server admin to @{login}?",
-                      { login: confirm.user.login },
-                    )
-                  : tr(
-                      "Снять права администратора у @{login}?",
-                      "Remove server admin from @{login}?",
-                      { login: confirm.user.login },
-                    )
-          }
+          title={confirmSpec.title}
           close={() => {
             if (!actionBusy) {
               setConfirm(null);
@@ -280,27 +344,7 @@ export function UsersTab({
             }
           }}
         >
-          <p className="admin-dialog-copy">
-            {confirm.kind === "deactivate"
-              ? tr(
-                  "Аккаунт потеряет доступ к серверу: все активные сессии, API-токены и OAuth-подключения будут немедленно отозваны. История задач и комментариев сохранится.",
-                  "This account will lose server access immediately: all active sessions, API tokens, and OAuth connections will be revoked. Past task and comment history is preserved.",
-                )
-              : confirm.kind === "reactivate"
-                ? tr(
-                    "Пользователь снова сможет войти со своим паролем и работать в своих пространствах.",
-                    "This user will be able to sign in again and access their spaces.",
-                  )
-                : confirm.kind === "promote"
-                  ? tr(
-                      "Пользователь получит доступ к разделу «Администрирование»: сможет управлять аккаунтами, инвайтами и политикой регистрации.",
-                      "This user will gain access to Instance Admin to manage accounts, invites, and registration policy.",
-                    )
-                  : tr(
-                      "Пользователь потеряет доступ к разделу «Администрирование», но сохранит все свои роли в пространствах и проектах.",
-                      "This user will lose access to Instance Admin while keeping their space and project roles.",
-                    )}
-          </p>
+          <p className="admin-dialog-copy">{confirmSpec.body}</p>
           {actionError && <Feedback kind="error">{actionError}</Feedback>}
           <div className="admin-dialog-actions">
             <Button
@@ -311,22 +355,12 @@ export function UsersTab({
               {tr("Отмена", "Cancel")}
             </Button>
             <Button
-              variant={
-                confirm.kind === "deactivate" || confirm.kind === "demote"
-                  ? "danger"
-                  : "primary"
-              }
+              variant={confirmSpec.variant}
               disabled={actionBusy}
               aria-busy={actionBusy || undefined}
               onClick={() => void runConfirm()}
             >
-              {confirm.kind === "deactivate"
-                ? tr("Деактивировать", "Deactivate")
-                : confirm.kind === "reactivate"
-                  ? tr("Восстановить", "Reactivate")
-                  : confirm.kind === "promote"
-                    ? tr("Назначить админом", "Grant admin")
-                    : tr("Снять права", "Remove admin")}
+              {confirmSpec.actionLabel}
             </Button>
           </div>
         </Dialog>
@@ -414,7 +448,7 @@ function UserRow({
             {user.is_bot && <span className="bot-badge">AI</span>}
             {!user.is_active && (
               <span className="admin-pill" data-tone="danger">
-                {tr("Отключён", "Inactive")}
+                {tr("Отключён", "Deactivated")}
               </span>
             )}
             {isSelf && (

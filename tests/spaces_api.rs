@@ -1,5 +1,8 @@
 //! Space management through the HTTP API on a migrated `PostgreSQL` database.
 #[cfg(test)]
+#[path = "spaces_api/admin.rs"]
+mod admin;
+#[cfg(test)]
 #[path = "spaces_api/attachments.rs"]
 mod attachments;
 #[cfg(test)]

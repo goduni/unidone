@@ -89,7 +89,7 @@ export function ResetPassword({
 
   return (
     <main className="entry">
-      <div className="entry-head">
+      <div className="entry-brand">
         {onBackToLanding ? (
           <a
             href="/"

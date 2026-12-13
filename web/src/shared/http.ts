@@ -59,8 +59,47 @@ export function write(path: string, method: string, body?: unknown) {
         },
   );
 }
+function problemByCode(code: string): string | null {
+  switch (code) {
+    case "invalid_reset_token":
+      return tr(
+        "Ссылка сброса пароля недействительна или устарела.",
+        "This password reset link is invalid or has expired.",
+      );
+    case "last_admin_required":
+      return tr(
+        "На сервере должен остаться хотя бы один активный администратор.",
+        "The server must keep at least one active administrator.",
+      );
+    case "cannot_deactivate_self":
+      return tr(
+        "Нельзя деактивировать собственный аккаунт администратора.",
+        "You cannot deactivate your own administrator account.",
+      );
+    case "cannot_demote_self":
+      return tr(
+        "Нельзя снять права администратора с самого себя.",
+        "You cannot remove your own server administrator role.",
+      );
+    case "bot_cannot_be_admin":
+      return tr(
+        "ИИ-агенту нельзя выдать права администратора сервера.",
+        "AI agents cannot be granted server administrator privileges.",
+      );
+    case "reset_unavailable":
+      return tr(
+        "Сброс пароля доступен только для активных аккаунтов пользователей.",
+        "Password reset is only available for active user accounts.",
+      );
+    default:
+      return null;
+  }
+}
+
 export function problem(error: unknown) {
   if (error instanceof ApiError) {
+    const localized = problemByCode(error.code);
+    if (localized) return localized;
     if (error.status === 429)
       return tr(
         "Слишком много попыток. Подождите немного и повторите.",
