@@ -1,11 +1,11 @@
 use super::error::AuthError;
 use crate::{ProjectRole, SpaceRole};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, env, io};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RegistrationMode {
     #[default]
@@ -15,6 +15,14 @@ pub(crate) enum RegistrationMode {
 }
 
 impl RegistrationMode {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Invite => "invite",
+            Self::Closed => "closed",
+        }
+    }
+
     pub(crate) fn from_env() -> io::Result<Self> {
         let setting = match env::var("REGISTRATION_MODE") {
             Ok(setting) => setting,

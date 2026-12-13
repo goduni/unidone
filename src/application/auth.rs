@@ -17,7 +17,9 @@ mod invites;
 mod ports;
 
 use account::validate_token_name;
-pub(crate) use account::{AccountSummary, IssuedToken, PersonalToken};
+pub(crate) use account::{
+    AccountRole, AccountSummary, IssuedToken, PasswordResetPreview, PersonalToken,
+};
 use bots::validate_bot_name;
 pub(crate) use bots::{
     BotTokenMode, CreateServiceAccount, IssueBotToken, IssuedServiceAccount, LoginAvailability,
@@ -63,10 +65,45 @@ impl Auth {
 
     pub(crate) async fn registration_status(&self) -> Result<RegistrationStatus, AuthError> {
         let has_users = self.accounts.has_users().await?;
+        let mode = self.effective_mode().await?;
         Ok(RegistrationStatus {
-            mode: self.mode,
+            mode,
             bootstrap: !has_users,
         })
+    }
+
+    pub(crate) async fn effective_mode(&self) -> Result<RegistrationMode, AuthError> {
+        Ok(self
+            .accounts
+            .registration_mode_override()
+            .await?
+            .unwrap_or(self.mode))
+    }
+
+    pub(crate) async fn preview_password_reset(
+        &self,
+        token: &str,
+    ) -> Result<PasswordResetPreview, AuthError> {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            return Err(AuthError::InvalidResetToken);
+        }
+        self.accounts.preview_password_reset(trimmed).await
+    }
+
+    pub(crate) async fn complete_password_reset(
+        &self,
+        token: &str,
+        replacement: String,
+    ) -> Result<(), AuthError> {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            return Err(AuthError::InvalidResetToken);
+        }
+        validate_password(&replacement)?;
+        let _ = self.accounts.preview_password_reset(trimmed).await?;
+        let hash = self.passwords.hash(replacement).await?;
+        self.accounts.complete_password_reset(trimmed, &hash).await
     }
 
     pub(crate) async fn list_invites(
@@ -232,22 +269,27 @@ impl Auth {
     ) -> Result<AccountSummary, AuthError> {
         request.profile.validate()?;
         validate_password(&request.password)?;
-        self.preflight_registration(request.invite_code.as_deref())
+        let mode = self.effective_mode().await?;
+        self.preflight_registration(mode, request.invite_code.as_deref())
             .await?;
         let hash = self.passwords.hash(request.password).await?;
         let user = User::new(request.profile, hash, SystemTime::now())?;
         let options = InsertAccount {
-            mode: self.mode,
+            mode,
             invite_code: request.invite_code.as_deref(),
             locale: request.locale,
         };
-        self.accounts.insert(&user, options).await?;
-        Ok(AccountSummary::from_registered(&user, request.locale))
+        let role = self.accounts.insert(&user, options).await?;
+        Ok(AccountSummary::from_registered(&user, request.locale, role))
     }
 
-    async fn preflight_registration(&self, invite_code: Option<&str>) -> Result<(), AuthError> {
+    async fn preflight_registration(
+        &self,
+        mode: RegistrationMode,
+        invite_code: Option<&str>,
+    ) -> Result<(), AuthError> {
         let trimmed = invite_code.map(str::trim).filter(|code| !code.is_empty());
-        if self.mode == RegistrationMode::Open {
+        if mode == RegistrationMode::Open {
             if let Some(code) = trimmed {
                 let _ = self.accounts.preview_invite(code).await?;
             }
@@ -256,7 +298,7 @@ impl Auth {
         if !self.accounts.has_users().await? {
             return Ok(());
         }
-        if self.mode == RegistrationMode::Closed {
+        if mode == RegistrationMode::Closed {
             return Err(AuthError::RegistrationClosed);
         }
         let code = trimmed.ok_or(AuthError::InvalidInvite)?;

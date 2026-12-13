@@ -9,8 +9,8 @@ use crate::{
     application::auth::{
         AcceptedInvite, AccountSummary, Auth, AuthError, BotTokenMode, CreateInvite,
         CreateServiceAccount, InvitePreview, InviteProjectDraft, IssueBotToken, IssuedInvite,
-        IssuedServiceAccount, LoginAvailability, PasswordChange, PersonalToken, RegisterAccount,
-        RegistrationInvite, RegistrationStatus, ServiceAccount,
+        IssuedServiceAccount, LoginAvailability, PasswordChange, PasswordResetPreview,
+        PersonalToken, RegisterAccount, RegistrationInvite, RegistrationStatus, ServiceAccount,
     },
     domain::locale::Locale,
 };
@@ -93,6 +93,19 @@ pub(super) struct LoginQuery {
     login: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResetTokenInput {
+    token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ResetPasswordInput {
+    token: String,
+    new_password: String,
+}
+
 #[derive(Serialize)]
 pub(super) struct Account {
     id: Uuid,
@@ -100,6 +113,7 @@ pub(super) struct Account {
     login: String,
     avatar_url: Option<String>,
     locale: Locale,
+    is_admin: bool,
 }
 
 impl From<AccountSummary> for Account {
@@ -110,8 +124,25 @@ impl From<AccountSummary> for Account {
             login: account.login,
             avatar_url: account.avatar_url,
             locale: account.locale,
+            is_admin: account.is_admin,
         }
     }
+}
+
+pub(super) async fn preview_password_reset(
+    State(auth): State<Auth>,
+    Input(input): Input<ResetTokenInput>,
+) -> Result<Json<PasswordResetPreview>, Problem> {
+    Ok(Json(auth.preview_password_reset(&input.token).await?))
+}
+
+pub(super) async fn complete_password_reset(
+    State(auth): State<Auth>,
+    Input(input): Input<ResetPasswordInput>,
+) -> Result<StatusCode, Problem> {
+    auth.complete_password_reset(&input.token, input.new_password)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub(super) async fn registration_status(

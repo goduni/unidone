@@ -1,6 +1,7 @@
 pub(super) mod extract;
 use super::problem::Problem;
 use axum::http::StatusCode;
+mod admin;
 mod channels;
 mod comments;
 mod csrf;
@@ -10,6 +11,7 @@ mod notifications;
 mod push;
 pub(crate) mod rate_limit;
 mod trace;
+pub(crate) use admin::routes as admin_routes;
 pub(crate) use channels::routes as channel_routes;
 pub(crate) use comments::routes as comment_routes;
 pub(crate) use events::routes as event_routes;
@@ -95,6 +97,14 @@ fn throttled_auth_routes(limiter: AuthRateLimiter) -> Router<Auth> {
         .route("/api/auth/register", post(auth::register))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/password", put(auth::change_password))
+        .route(
+            "/api/auth/password-reset/preview",
+            post(auth::preview_password_reset),
+        )
+        .route(
+            "/api/auth/password-reset/complete",
+            post(auth::complete_password_reset),
+        )
         .route("/api/auth/invites/preview", post(auth::preview_invite))
         .route("/api/auth/invites/accept", post(auth::accept_invite))
         .route("/api/auth/bots/check-login", get(auth::check_bot_login))

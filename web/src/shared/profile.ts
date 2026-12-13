@@ -14,12 +14,16 @@ export function projectMemberPath(project: string, userId: string) {
   return project + "/members/" + encodeURIComponent(userId);
 }
 const optionalLocale = (value: unknown): Locale => parseLocale(value) ?? "ru";
+const optionalBool = (value: unknown) =>
+  value === undefined ? false : bool(value);
+
 export const accountProfile = object({
   id: str,
   name: str,
   login: str,
   avatar_url: avatarUrl,
   locale: optionalLocale,
+  is_admin: optionalBool,
 });
 
 export async function saveAccountLocale(accountId: string, next: Locale) {
@@ -43,9 +47,6 @@ export async function saveAccountLocale(accountId: string, next: Locale) {
     throw cause;
   }
 }
-const optionalBool = (value: unknown) =>
-  value === undefined ? false : bool(value);
-
 export const memberFields = {
   user_id: str,
   login: str,

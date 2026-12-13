@@ -1,5 +1,6 @@
 pub(crate) mod accounts;
 mod activity;
+pub(crate) mod admin;
 pub(crate) mod attachments;
 pub(crate) mod avatars;
 mod cleanup_queue;

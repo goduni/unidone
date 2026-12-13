@@ -1,6 +1,7 @@
 use crate::{
     application::{
         TrackerStores,
+        admin::RuntimeConfig,
         auth::{Auth, AuthError, RegistrationMode},
         avatars::SharedAvatars,
         events::LiveHub,
@@ -11,6 +12,7 @@ use crate::{
         passwords::ArgonPasswords,
         postgres::{
             accounts::PgAccounts,
+            admin::PgAdmin,
             attachments::{AttachmentConfig, PgAttachments},
             avatars::PgAvatars,
             notifications::PgInbox,
@@ -180,12 +182,26 @@ impl ApiRuntime {
             hub: self.hub.clone(),
             shutdown: self.shutdown.clone(),
         };
-        Ok(workspace_routes(
-            self.stores.clone(),
-            push,
-            channels,
-            events,
-        ))
+        let admin = Arc::new(PgAdmin::new(
+            self.pool.clone(),
+            runtime_config(&self.settings),
+        ));
+        Ok(
+            workspace_routes(self.stores.clone(), push, channels, events)
+                .merge(http::admin_routes(admin)),
+        )
+    }
+}
+
+fn runtime_config(settings: &ServerSettings) -> RuntimeConfig {
+    const MIB: i64 = 1024 * 1024;
+    RuntimeConfig {
+        env_registration_mode: settings.mode,
+        upload_limit_mib: settings.upload_limit / MIB,
+        telegram_configured: env::var("TELEGRAM_BOT_TOKEN")
+            .is_ok_and(|token| !token.trim().is_empty()),
+        vapid_file_configured: env::var("WEB_PUSH_PRIVATE_KEY_FILE")
+            .is_ok_and(|path| !path.trim().is_empty()),
     }
 }
 

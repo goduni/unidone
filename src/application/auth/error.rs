@@ -22,6 +22,8 @@ pub(crate) enum AuthError {
     RegistrationClosed,
     #[error("supply a valid, active registration invite code")]
     InvalidInvite,
+    #[error("password reset link is invalid or has expired")]
+    InvalidResetToken,
     #[error("only administrators or space owners can manage registration invites")]
     InviteForbidden,
     #[error("registration invite was not found")]

@@ -1,7 +1,8 @@
 use super::{
-    AcceptedInvite, AccountSummary, InvitePreview, IssueBotToken, IssuedInvite,
-    IssuedServiceAccount, LoginAvailability, PersonalToken, RegistrationInvite, RegistrationMode,
-    ServiceAccount, ValidatedInvite, ValidatedServiceAccount, error::AuthError,
+    AcceptedInvite, AccountRole, AccountSummary, InvitePreview, IssueBotToken, IssuedInvite,
+    IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
+    RegistrationInvite, RegistrationMode, ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
+    error::AuthError,
 };
 use crate::{User, domain::locale::Locale};
 use async_trait::async_trait;
@@ -16,6 +17,9 @@ pub(crate) struct InsertAccount<'invite> {
 #[async_trait]
 pub(crate) trait Accounts: Send + Sync {
     async fn has_users(&self) -> Result<bool, AuthError>;
+    async fn registration_mode_override(&self) -> Result<Option<RegistrationMode>, AuthError>;
+    async fn preview_password_reset(&self, token: &str) -> Result<PasswordResetPreview, AuthError>;
+    async fn complete_password_reset(&self, token: &str, hash: &str) -> Result<(), AuthError>;
     async fn list_invites(
         &self,
         actor: Uuid,
@@ -68,7 +72,11 @@ pub(crate) trait Accounts: Send + Sync {
     async fn issue_token(&self, user: Uuid, name: &str) -> Result<(Uuid, String), AuthError>;
     async fn revoke_token(&self, user: Uuid, token: Uuid) -> Result<(), AuthError>;
     async fn token_actor(&self, token: &str) -> Result<Option<Uuid>, AuthError>;
-    async fn insert(&self, user: &User, options: InsertAccount<'_>) -> Result<(), AuthError>;
+    async fn insert(
+        &self,
+        user: &User,
+        options: InsertAccount<'_>,
+    ) -> Result<AccountRole, AuthError>;
     async fn by_login(&self, login: &str) -> Result<Option<User>, AuthError>;
     /// Rechecks the credentials and active flag, records activity and opens a session atomically.
     async fn start_session(&self, user: &User) -> Result<(AccountSummary, String), AuthError>;

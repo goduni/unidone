@@ -1,4 +1,5 @@
 mod accounts;
+mod admin;
 mod channels;
 mod projects;
 mod spaces;

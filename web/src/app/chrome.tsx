@@ -57,6 +57,7 @@ export function Sidebar({
   createProject,
   projectRevisions,
   reminders,
+  isAdmin,
 }: {
   compact: boolean;
   name: string;
@@ -73,6 +74,7 @@ export function Sidebar({
   createProject: (space: Space) => void;
   projectRevisions: Record<string, number>;
   reminders: boolean;
+  isAdmin: boolean;
 }) {
   const { tr } = useTr();
   return (
@@ -116,6 +118,14 @@ export function Sidebar({
           active={reminders}
           label={tr("Напоминания", "Reminders")}
         />
+        {isAdmin && (
+          <NavLink
+            icon="shield"
+            href="/admin"
+            active={path === "/admin" || path.startsWith("/admin/")}
+            label={tr("Администрирование", "Admin")}
+          />
+        )}
       </nav>
       <nav className="space-nav" aria-label={tr("Пространства", "Spaces")}>
         <h2>

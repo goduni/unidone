@@ -21,6 +21,14 @@ pub(crate) fn validate_token_name<'name>(
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]
+pub(crate) struct PasswordResetPreview {
+    pub name: String,
+    pub login: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: time::OffsetDateTime,
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
 pub(crate) struct PersonalToken {
     pub name: String,
     pub id: Uuid,
@@ -34,16 +42,23 @@ pub(crate) struct AccountSummary {
     pub login: String,
     pub avatar_url: Option<String>,
     pub locale: Locale,
+    pub is_admin: bool,
+}
+
+pub(crate) enum AccountRole {
+    Standard,
+    Admin,
 }
 
 impl AccountSummary {
-    pub(crate) fn from_registered(user: &User, locale: Locale) -> Self {
+    pub(crate) fn from_registered(user: &User, locale: Locale, role: AccountRole) -> Self {
         Self {
             id: user.id(),
             name: user.profile().name.clone(),
             login: user.profile().login.clone(),
             avatar_url: user.profile().avatar_url.clone(),
             locale,
+            is_admin: matches!(role, AccountRole::Admin),
         }
     }
 }

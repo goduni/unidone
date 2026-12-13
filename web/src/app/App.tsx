@@ -12,9 +12,11 @@ import {
   TaskNotifications,
   TeamPreferences,
 } from "../features/inbox";
+import { AdminSection, type AdminTab } from "../features/admin";
 import {
   AcceptInviteDialog,
   Connections,
+  Invites,
   InviteDialog,
   NotificationChannels,
   SpaceInvites,
@@ -97,6 +99,7 @@ export function App() {
           name={user.name}
           avatarUrl={user.avatar_url}
           actorId={user.id}
+          isAdmin={user.is_admin}
         />
       )}
     </Session>
@@ -108,12 +111,14 @@ function Workspace({
   name,
   avatarUrl,
   actorId,
+  isAdmin,
 }: {
   login: string;
   changed: () => void;
   name: string;
   avatarUrl: string | null;
   actorId: string;
+  isAdmin: boolean;
 }) {
   const { tr } = useTr();
   const handleLocaleChange = useCallback(
@@ -324,6 +329,14 @@ function Workspace({
     path === "/spaces/"
   )
     return <Redirect path="/home" />;
+  const adminTab: AdminTab | null =
+    path === "/admin" || path === "/admin/"
+      ? "overview"
+      : path === "/admin/users" || path === "/admin/users/"
+        ? "users"
+        : path === "/admin/access" || path === "/admin/access/"
+          ? "access"
+          : null;
   const label = boardId
     ? tr("Задачи", "Tasks")
     : section === "members"
@@ -336,17 +349,19 @@ function Workspace({
             ? tr("Проект", "Project")
             : spaceId
               ? tr("Обзор пространства", "Space overview")
-              : reminders
-                ? tr("Напоминания", "Reminders")
-                : path === "/home"
-                  ? tr("Обзор", "Overview")
-                  : path === "/inbox"
-                    ? tr("Входящие", "Inbox")
-                    : path === "/welcome"
-                      ? tr("Первые шаги", "Getting started")
-                      : path === "/account/connections"
-                        ? tr("Профиль", "Profile")
-                        : tr("Страница недоступна", "Page unavailable");
+              : adminTab
+                ? tr("Администрирование", "Admin")
+                : reminders
+                  ? tr("Напоминания", "Reminders")
+                  : path === "/home"
+                    ? tr("Обзор", "Overview")
+                    : path === "/inbox"
+                      ? tr("Входящие", "Inbox")
+                      : path === "/welcome"
+                        ? tr("Первые шаги", "Getting started")
+                        : path === "/account/connections"
+                          ? tr("Профиль", "Profile")
+                          : tr("Страница недоступна", "Page unavailable");
   return (
     <div
       className={
@@ -370,6 +385,7 @@ function Workspace({
         createProject={createProject}
         projectRevisions={projectRevisions}
         reminders={reminders}
+        isAdmin={isAdmin}
         collapse={toggle}
       />
       {mobileOpen && (
@@ -425,8 +441,15 @@ function Workspace({
             </div>
           </aside>
         )}
-        <main key={projectId ?? spaceId ?? path}>
-          {path === "/account/connections" ? (
+        <main key={projectId ?? spaceId ?? (adminTab ? "admin" : path)}>
+          {adminTab ? (
+            <AdminSection
+              accountId={actorId}
+              isAdmin={isAdmin}
+              tab={adminTab}
+              invitesSlot={<Invites account={actorId} />}
+            />
+          ) : path === "/account/connections" ? (
             <Connections
               openAssistant={openAssistant}
               account={actorId}

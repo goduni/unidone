@@ -5,6 +5,7 @@ import { api, bindSession, ApiError, problem, write } from "../../shared/http";
 import { LocaleSwitch, syncLocaleFromAccount, useTr } from "../../shared/i18n";
 import { Result, useRead } from "../../shared/read";
 import { Register, type RegistrationPolicy } from "./register";
+import { ResetPassword } from "./reset-password";
 import { Theme } from "../../shared/theme";
 import { Brand, Button, Feedback } from "../../shared/ui";
 
@@ -24,6 +25,11 @@ function initialInviteFromUrl() {
   return new URLSearchParams(location.search).get("invite")?.trim() ?? "";
 }
 
+function initialResetTokenFromUrl() {
+  if (typeof location === "undefined") return "";
+  return new URLSearchParams(location.search).get("token")?.trim() ?? "";
+}
+
 export function Session({
   children,
   landing,
@@ -32,9 +38,10 @@ export function Session({
   landing?: (openAuth: (mode: "login" | "register") => void) => ReactNode;
 }) {
   const [guestRoute, setGuestRoute] = useState<
-    "landing" | "login" | "register"
+    "landing" | "login" | "register" | "reset"
   >(() => {
     const path = currentPath();
+    if (path === "/reset-password") return "reset";
     if (landing && path === "/" && !initialInviteFromUrl()) return "landing";
     if (path === "/register" || initialInviteFromUrl()) return "register";
     return "login";
@@ -42,7 +49,13 @@ export function Session({
 
   useEffect(() => {
     const syncRoute = () => {
-      if (landing && location.pathname === "/" && !initialInviteFromUrl()) {
+      if (location.pathname === "/reset-password") {
+        setGuestRoute("reset");
+      } else if (
+        landing &&
+        location.pathname === "/" &&
+        !initialInviteFromUrl()
+      ) {
         setGuestRoute("landing");
       } else if (location.pathname === "/register" || initialInviteFromUrl()) {
         setGuestRoute("register");
@@ -83,7 +96,13 @@ export function Session({
       }
     : undefined;
   const guest =
-    guestRoute === "landing" && landing ? (
+    guestRoute === "reset" ? (
+      <ResetPassword
+        token={initialResetTokenFromUrl()}
+        onBackToLanding={backToLanding}
+        onDone={() => openAuth("login")}
+      />
+    ) : guestRoute === "landing" && landing ? (
       landing(openAuth)
     ) : (
       <Login

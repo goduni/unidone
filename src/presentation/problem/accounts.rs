@@ -50,6 +50,9 @@ impl From<AuthError> for Problem {
             AuthError::InvalidInvite => {
                 Self::new(invalid, "invalid_invite", message).with("field", "invite_code")
             }
+            AuthError::InvalidResetToken => {
+                Self::new(invalid, "invalid_reset_token", message).with("field", "token")
+            }
             AuthError::InviteForbidden => {
                 Self::new(StatusCode::FORBIDDEN, "invite_forbidden", message)
             }

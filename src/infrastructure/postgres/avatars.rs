@@ -237,7 +237,7 @@ async fn update_user_avatar(
 ) -> Result<AccountSummary, AuthError> {
     sqlx::query_as(
         "UPDATE users SET avatar_url=$2,updated_at=greatest(updated_at,statement_timestamp())
-         WHERE id=$1 AND is_active RETURNING id,name,login,avatar_url,locale",
+         WHERE id=$1 AND is_active RETURNING id,name,login,avatar_url,locale,is_admin",
     )
     .bind(owner)
     .bind(url)

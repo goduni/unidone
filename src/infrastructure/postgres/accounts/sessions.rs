@@ -3,7 +3,7 @@ use sqlx::PgPool;
 use std::time::Duration;
 
 pub(super) const AUTHENTICATE: &str = "WITH valid AS (
-    SELECT u.id,u.name,u.login,u.avatar_url,u.locale FROM sessions s JOIN users u ON u.id=s.user_id
+    SELECT u.id,u.name,u.login,u.avatar_url,u.locale,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>statement_timestamp() AND u.is_active AND NOT u.is_bot
 ), activity AS (
     UPDATE users u SET last_seen_at=greatest(u.created_at,statement_timestamp()),
@@ -34,8 +34,11 @@ async fn expire_batch(pool: &PgPool) -> bool {
 }
 
 const EXPIRE:&str="WITH expired_grants AS (DELETE FROM oauth_grants WHERE id IN (
-            SELECT id FROM oauth_grants WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING id), expired_sessions AS (
+            SELECT id FROM oauth_grants WHERE expires_at<=now() ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING id), expired_resets AS (
+            DELETE FROM password_reset_tokens WHERE id IN (
+            SELECT id FROM password_reset_tokens WHERE expires_at<=now() OR used_at IS NOT NULL
+            ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING id), expired_sessions AS (
             DELETE FROM sessions WHERE id IN (
             SELECT id FROM sessions WHERE expires_at<=now()
             ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED) RETURNING id)
-            SELECT (SELECT count(*) FROM expired_sessions)=1000 OR (SELECT count(*) FROM expired_grants)=1000";
+            SELECT (SELECT count(*) FROM expired_sessions)=1000 OR (SELECT count(*) FROM expired_grants)=1000 OR (SELECT count(*) FROM expired_resets)=1000";

@@ -8,9 +8,10 @@ use crate::{
     User,
     application::{
         auth::{
-            AcceptedInvite, AccountSummary, Accounts, AuthError, InsertAccount, InvitePreview,
-            IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability, PersonalToken,
-            RegistrationInvite, ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
+            AcceptedInvite, AccountRole, AccountSummary, Accounts, AuthError, InsertAccount,
+            InvitePreview, IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability,
+            PasswordResetPreview, PersonalToken, RegistrationInvite, RegistrationMode,
+            ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
         },
         events::LiveHub,
         shutdown::Shutdown,
@@ -29,13 +30,13 @@ const START_SESSION: &str = "WITH active_account AS (
     SET last_seen_at = greatest(last_seen_at, created_at, statement_timestamp()),
         updated_at = greatest(updated_at, created_at, statement_timestamp())
     WHERE id = $1 AND is_active AND NOT is_bot AND password_hash = $2
-    RETURNING id, name, login, avatar_url, locale
+    RETURNING id, name, login, avatar_url, locale, is_admin
 ), new_session AS (
     INSERT INTO sessions (user_id, token_hash, expires_at)
     SELECT id, $3, statement_timestamp() + interval '24 hours' FROM active_account
     RETURNING user_id
 )
-SELECT a.id, a.name, a.login, a.avatar_url, a.locale
+SELECT a.id, a.name, a.login, a.avatar_url, a.locale, a.is_admin
 FROM active_account a JOIN new_session s ON s.user_id = a.id";
 
 impl FromRow<'_, PgRow> for AccountSummary {
@@ -47,6 +48,7 @@ impl FromRow<'_, PgRow> for AccountSummary {
             login: row.try_get("login")?,
             avatar_url: row.try_get("avatar_url")?,
             locale: Locale::from_db(&locale_raw),
+            is_admin: row.try_get("is_admin")?,
         })
     }
 }
@@ -89,6 +91,57 @@ fn profile_error(operation: &'static str, error: sqlx::Error) -> AuthError {
 impl Accounts for PgAccounts {
     async fn has_users(&self) -> Result<bool, AuthError> {
         invites::has_users(&self.pool).await
+    }
+
+    async fn registration_mode_override(&self) -> Result<Option<RegistrationMode>, AuthError> {
+        let raw: Option<Option<String>> =
+            sqlx::query_scalar("SELECT registration_mode FROM instance_settings WHERE singleton")
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(AuthError::internal("load registration mode override"))?;
+        Ok(raw
+            .flatten()
+            .and_then(|mode| RegistrationMode::parse(&mode)))
+    }
+
+    async fn preview_password_reset(&self, token: &str) -> Result<PasswordResetPreview, AuthError> {
+        let digest = Sha256::digest(token.as_bytes());
+        sqlx::query_as(
+            "SELECT u.name, u.login, r.expires_at
+             FROM password_reset_tokens r
+             JOIN users u ON u.id = r.user_id
+             WHERE r.token_hash = $1
+               AND r.used_at IS NULL
+               AND r.expires_at > statement_timestamp()
+               AND u.is_active AND NOT u.is_bot",
+        )
+        .bind(digest.as_slice())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(AuthError::internal("preview password reset token"))?
+        .ok_or(AuthError::InvalidResetToken)
+    }
+
+    async fn complete_password_reset(&self, token: &str, hash: &str) -> Result<(), AuthError> {
+        let failure = AuthError::internal("complete password reset");
+        let digest = Sha256::digest(token.as_bytes());
+        let mut tx = self.pool.begin().await.map_err(&failure)?;
+        let user_id: Uuid = sqlx::query_scalar(
+            "UPDATE password_reset_tokens r
+             SET used_at = statement_timestamp()
+             FROM users u
+             WHERE r.token_hash = $1 AND r.user_id = u.id
+               AND r.used_at IS NULL AND r.expires_at > statement_timestamp()
+               AND u.is_active AND NOT u.is_bot
+             RETURNING r.user_id",
+        )
+        .bind(digest.as_slice())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(&failure)?
+        .ok_or(AuthError::InvalidResetToken)?;
+        apply_reset_password(&mut tx, user_id, hash).await?;
+        tx.commit().await.map_err(failure)
     }
 
     async fn list_invites(
@@ -178,7 +231,7 @@ impl Accounts for PgAccounts {
     ) -> Result<AccountSummary, AuthError> {
         sqlx::query_as(
             "UPDATE users SET name=COALESCE($2, name), locale=COALESCE($3, locale), updated_at=now()
-             WHERE id=$1 AND is_active RETURNING id,name,login,avatar_url,locale",
+             WHERE id=$1 AND is_active RETURNING id,name,login,avatar_url,locale,is_admin",
         )
         .bind(user)
         .bind(name)
@@ -233,7 +286,11 @@ impl Accounts for PgAccounts {
         tokens::actor(&self.pool, token).await
     }
 
-    async fn insert(&self, user: &User, options: InsertAccount<'_>) -> Result<(), AuthError> {
+    async fn insert(
+        &self,
+        user: &User,
+        options: InsertAccount<'_>,
+    ) -> Result<AccountRole, AuthError> {
         let mut tx = self
             .pool
             .begin()
@@ -248,7 +305,11 @@ impl Accounts for PgAccounts {
             .await
             .map_err(AuthError::internal("commit account registration"))?;
         broadcast_registration_grants(&self.events, user.id(), granted);
-        Ok(())
+        Ok(if privilege == AccountPrivilege::Admin {
+            AccountRole::Admin
+        } else {
+            AccountRole::Standard
+        })
     }
 
     async fn by_login(&self, login: &str) -> Result<Option<User>, AuthError> {
@@ -298,6 +359,31 @@ impl Accounts for PgAccounts {
 }
 
 type GrantedInvite = Option<(Uuid, Vec<Uuid>)>;
+
+async fn apply_reset_password(
+    tx: &mut super::cleanup_queue::Tx,
+    user_id: Uuid,
+    hash: &str,
+) -> Result<(), AuthError> {
+    let failure = AuthError::internal("apply reset password");
+    let _ = sqlx::query("UPDATE users SET password_hash=$2, updated_at=now() WHERE id=$1")
+        .bind(user_id)
+        .bind(hash)
+        .execute(&mut **tx)
+        .await
+        .map_err(&failure)?;
+    for cleanup in [
+        "DELETE FROM sessions WHERE user_id=$1",
+        "DELETE FROM password_reset_tokens WHERE user_id=$1 AND used_at IS NULL",
+    ] {
+        let _ = sqlx::query(cleanup)
+            .bind(user_id)
+            .execute(&mut **tx)
+            .await
+            .map_err(&failure)?;
+    }
+    Ok(())
+}
 
 async fn apply_consumed_invite(
     tx: &mut super::cleanup_queue::Tx,

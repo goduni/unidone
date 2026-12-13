@@ -16,6 +16,7 @@ import { TokenDialog } from "./token-dialog";
 export { connections, issueToken } from "./account-api";
 export {
   AcceptInviteDialog,
+  Invites,
   InviteDialog,
   SpaceInvites,
   type FixedInviteSpace,
