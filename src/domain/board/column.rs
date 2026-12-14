@@ -2,6 +2,7 @@ use super::error::BoardError;
 use uuid::Uuid;
 
 /// A user-named stage of work on one board.
+#[derive(Clone)]
 pub struct BoardColumn {
     id: Uuid,
     board_id: Uuid,

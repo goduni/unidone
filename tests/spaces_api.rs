@@ -45,6 +45,9 @@ mod projects;
 #[path = "spaces_api/tasks.rs"]
 mod tasks;
 #[cfg(test)]
+#[path = "spaces_api/templates.rs"]
+mod templates;
+#[cfg(test)]
 #[path = "spaces_api/v2_features.rs"]
 mod v2_features;
 

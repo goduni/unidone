@@ -12,6 +12,16 @@ import {
 } from "../../shared/ui";
 import { FormDialog } from "../../shared/form-dialog";
 import { AvatarFile } from "../../shared/avatar-file";
+import {
+  ColumnTemplateBuilder,
+  ColumnTemplateSelect,
+  SaveColumnTemplateDialog,
+} from "../../shared/column-template-picker";
+import {
+  applyBoardColumns,
+  spaceIdFromPath,
+  type ColumnSpec,
+} from "../../shared/column-templates";
 import { problem, write } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
 import { InlineField } from "../../shared/inline-field";
@@ -251,8 +261,11 @@ export function NewBoardDialog({
   const { tr } = useTr();
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
+  const [columns, setColumns] = useState<ColumnSpec[]>([]);
+  const spaceId = spaceIdFromPath(path);
   return (
     <Dialog
+      variant="editor"
       title={tr("Новая доска", "New board")}
       close={close}
       dismissible={!busy}
@@ -263,7 +276,7 @@ export function NewBoardDialog({
         onBusy={setBusy}
         canSubmit={Boolean(name.trim())}
         committed={reload}
-        submit={() => createBoard(path, name.trim())}
+        submit={() => createBoard(path, name.trim(), columns)}
         done={(id) => {
           close();
           created?.(id);
@@ -279,6 +292,7 @@ export function NewBoardDialog({
             onChange={(e) => setName(e.target.value)}
           />
         </label>
+        <ColumnTemplateSelect spaceId={spaceId} onChange={setColumns} />
         <Button variant="quiet" onClick={close}>
           {tr("Отмена", "Cancel")}
         </Button>
@@ -390,12 +404,17 @@ export function BoardSettings({
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const menu = useActionPopup(trigger, popup);
-  type Action = "rename" | "delete" | "columns";
+  type Action =
+    "rename" | "delete" | "columns" | "applyTemplate" | "saveTemplate";
   const [action, setAction] = useState<Action | null>(null);
-  function open(action: Action) {
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const [templateError, setTemplateError] = useState("");
+  const spaceId = spaceIdFromPath(path);
+  function open(next: Action) {
     menu.close();
     trigger.current?.focus();
-    setAction(action);
+    setTemplateError("");
+    setAction(next);
   }
   function finishRename() {
     setAction(null);
@@ -447,6 +466,16 @@ export function BoardSettings({
             {tr("Колонки и статусы", "Columns & statuses")}
           </Button>
         )}
+        <Button variant="quiet" onClick={() => open("applyTemplate")}>
+          <Icon name="board" size={15} />{" "}
+          {tr("Добавить из шаблона", "Add from template")}
+        </Button>
+        {board.columns.length > 0 && (
+          <Button variant="quiet" onClick={() => open("saveTemplate")}>
+            <Icon name="copy" size={15} />{" "}
+            {tr("Сохранить как шаблон", "Save as template")}
+          </Button>
+        )}
         <Button variant="danger" onClick={() => open("delete")}>
           <Icon name="trash" size={15} /> {tr("Удалить доску", "Delete board")}
         </Button>
@@ -478,6 +507,63 @@ export function BoardSettings({
         >
           <ColumnSettings board={board} path={path} reload={reload} />
         </Dialog>
+      )}
+      {action === "applyTemplate" && (
+        <Dialog
+          variant="editor"
+          title={tr("Добавить колонки из шаблона", "Add columns from template")}
+          close={() => {
+            if (!templateBusy) setAction(null);
+          }}
+          dismissible={!templateBusy}
+        >
+          <p className="column-settings-hint">
+            {tr(
+              "Новые колонки добавятся в конец доски. Колонки с уже существующими названиями будут пропущены.",
+              "New columns will be appended to this board. Columns with names already on the board are skipped.",
+            )}
+          </p>
+          {templateError && <Feedback kind="error">{templateError}</Feedback>}
+          <ColumnTemplateBuilder
+            spaceId={spaceId}
+            currentBoardId={board.id}
+            existingNames={board.columns.map((c) => c.name)}
+            busy={templateBusy}
+            onApply={async (columns) => {
+              setTemplateBusy(true);
+              setTemplateError("");
+              try {
+                await applyBoardColumns(path, columns);
+                reload();
+                setAction(null);
+              } catch (cause) {
+                setTemplateError(problem(cause));
+              } finally {
+                setTemplateBusy(false);
+              }
+            }}
+            secondaryAction={
+              <Button
+                variant="quiet"
+                disabled={templateBusy}
+                onClick={() => setAction(null)}
+              >
+                {tr("Отмена", "Cancel")}
+              </Button>
+            }
+          />
+        </Dialog>
+      )}
+      {action === "saveTemplate" && (
+        <SaveColumnTemplateDialog
+          spaceId={spaceId}
+          defaultName={board.name}
+          columns={board.columns.map((c) => ({
+            name: c.name,
+            is_complete: c.is_complete,
+          }))}
+          close={() => setAction(null)}
+        />
       )}
     </>
   );

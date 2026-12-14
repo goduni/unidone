@@ -22,7 +22,7 @@ A shared place for a team to organize its projects and manage membership. Differ
 
 **Project**
 
-A unit of work within a space, with its own tasks and boards. A new project starts with one empty board.
+A unit of work within a space, with its own tasks and boards. A new project starts with one initial board, optionally populated with starter columns.
 
 **Board**
 
@@ -30,7 +30,11 @@ A section of a project that groups tasks. A task can appear on only one board at
 
 **Board column**
 
-A stage of work named by a project administrator on a particular board. A new board starts with zero columns.
+A stage of work named by a project administrator on a particular board. A new board starts with zero columns unless starter columns are supplied on creation.
+
+**Column template**
+
+A reusable ordered list of board column definitions (name and completion flag) saved at the space level so members can reuse workflow layouts across projects and boards. Space administrators and active project administrators can create templates; creators and space administrators can delete them.
 
 **Task**
 

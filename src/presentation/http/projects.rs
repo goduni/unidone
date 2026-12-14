@@ -5,6 +5,7 @@ mod labels;
 pub(super) use input::ProjectPath;
 mod members;
 mod response;
+mod templates;
 
 use self::{
     input::{CreateProject, Settings},
@@ -32,7 +33,7 @@ pub(crate) fn routes(store: SharedProjects, boards: SharedBoards) -> Router<Auth
     let projects = Router::new()
         .nest(
             "/{project}/boards",
-            boards::routes().layer(Extension(boards)),
+            boards::routes().layer(Extension(boards.clone())),
         )
         .route("/", get(list).post(create))
         .route("/{project}", settings_routes())
@@ -45,7 +46,9 @@ pub(crate) fn routes(store: SharedProjects, boards: SharedBoards) -> Router<Auth
         )
         .merge(label_routes())
         .layer(Extension(store));
-    Router::new().nest("/api/spaces/{space}/projects", projects)
+    Router::new()
+        .nest("/api/spaces/{space}/projects", projects)
+        .merge(templates::routes().layer(Extension(boards)))
 }
 
 fn label_routes() -> Router<Auth> {
@@ -78,13 +81,8 @@ async fn create(
     {
         return Err(ProjectFailure::SpaceAdminRequired.into());
     }
-    let project = projects::create(
-        store.as_ref(),
-        actor.access(space),
-        input.into_details(),
-        avatar.prepare().await?,
-    )
-    .await?;
+    let creation = input.into_creation(avatar.prepare().await?);
+    let project = projects::create(store.as_ref(), actor.access(space), creation).await?;
     Ok((StatusCode::CREATED, Json(project.into())))
 }
 

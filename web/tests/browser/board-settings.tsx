@@ -27,6 +27,13 @@ const extraBoards: {
   name: "Доска " + (index + 1),
   columns: [],
 }));
+const savedTemplates: {
+  id: string;
+  name: string;
+  columns: { name: string; is_complete: boolean }[];
+  can_delete: boolean;
+  created_at: string;
+}[] = [];
 const allBoards = [board, ...extraBoards];
 const original = window.fetch.bind(window);
 const browser: Window = window;
@@ -88,11 +95,67 @@ browser.fetch = (url, init) => {
     }
     return Promise.resolve(new Response(null, { status: 204 }));
   }
-  if (url === "/api" + project + "/boards" && init?.method === "POST") {
+  if (url === "/api/spaces/s/column-templates" && init?.method === "POST") {
+    const payload = JSON.parse(String(init.body)) as {
+      name: string;
+      columns: { name: string; is_complete?: boolean }[];
+    };
     const created = {
-      id: "b" + (allBoards.length + 1),
-      name: JSON.parse(String(init.body)).name as string,
-      columns: [],
+      id: "tpl-" + (savedTemplates.length + 1),
+      name: payload.name,
+      columns: payload.columns.map((c) => ({
+        name: c.name,
+        is_complete: Boolean(c.is_complete),
+      })),
+      can_delete: true,
+      created_at: "2026-12-15T00:00:00Z",
+    };
+    savedTemplates.push(created);
+    return Promise.resolve(Response.json(created, { status: 201 }));
+  }
+  if (
+    String(url).startsWith("/api/spaces/s/column-templates/") &&
+    init?.method === "DELETE"
+  ) {
+    const id = String(url).slice("/api/spaces/s/column-templates/".length);
+    const idx = savedTemplates.findIndex((t) => t.id === id);
+    if (idx >= 0) savedTemplates.splice(idx, 1);
+    return Promise.resolve(new Response(null, { status: 204 }));
+  }
+  if (url === "/api/spaces/s/column-templates") {
+    return Promise.resolve(
+      Response.json({
+        templates: savedTemplates,
+        boards: allBoards
+          .filter((b) => b.columns.length > 0)
+          .map((b) => ({
+            board_id: b.id,
+            board_name: b.name,
+            project_id: "p",
+            project_name: "Дизайн-система",
+            columns: b.columns.map((c) => ({
+              name: c.name,
+              is_complete: c.is_complete,
+            })),
+          })),
+      }),
+    );
+  }
+  if (url === "/api" + project + "/boards" && init?.method === "POST") {
+    const payload = JSON.parse(String(init.body)) as {
+      name: string;
+      columns?: { name: string; is_complete?: boolean }[];
+    };
+    const boardId = "b" + (allBoards.length + 1);
+    const created = {
+      id: boardId,
+      name: payload.name,
+      columns: (payload.columns ?? []).map((col, index) => ({
+        id: boardId + "-col-" + (index + 1),
+        name: col.name,
+        position: index,
+        is_complete: Boolean(col.is_complete),
+      })),
     };
     allBoards.push(created);
     return Promise.resolve(Response.json(created, { status: 201 }));
@@ -100,6 +163,35 @@ browser.fetch = (url, init) => {
   if (url === "/api" + project + "/boards")
     return Promise.resolve(Response.json(allBoards));
   for (const entry of allBoards) {
+    if (
+      url === "/api" + project + "/boards/" + entry.id + "/columns/batch" &&
+      init?.method === "POST"
+    ) {
+      const payload = JSON.parse(String(init.body)) as {
+        columns: { name: string; is_complete?: boolean }[];
+      };
+      const existing = new Set(
+        entry.columns.map((c) => c.name.trim().toLowerCase()),
+      );
+      let added = 0;
+      let skipped = 0;
+      for (const spec of payload.columns) {
+        const key = spec.name.trim().toLowerCase();
+        if (!key || existing.has(key)) {
+          skipped++;
+          continue;
+        }
+        existing.add(key);
+        entry.columns.push({
+          id: entry.id + "-col-" + (entry.columns.length + 1),
+          name: spec.name.trim(),
+          position: entry.columns.length,
+          is_complete: Boolean(spec.is_complete),
+        });
+        added++;
+      }
+      return Promise.resolve(Response.json({ added, skipped }));
+    }
     if (
       entry.id !== board.id &&
       url === "/api" + project + "/boards/" + entry.id + "/columns" &&
@@ -503,15 +595,27 @@ async function check() {
       )?.value === "Релиз",
     "did not navigate to newly created board",
   );
-  // Empty newly created board shows status onboarding card with 1-click default preset
+  // Empty newly created board shows visual template cards; pick "Контент" and apply atomically
+  const contentCard = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          ".board-setup-card .template-card",
+        ),
+      ].find(
+        (btn) => btn.querySelector("strong")?.textContent?.trim() === "Контент",
+      ),
+    "empty board missing Content template card",
+  );
+  contentCard.click();
   const presetBtn = await waitFor(
     () =>
       [
         ...document.querySelectorAll<HTMLButtonElement>(
-          ".board-setup-card button",
+          ".board-setup-card .board-setup-actions button",
         ),
-      ].find((btn) => btn.textContent?.includes("Создать базовые статусы")),
-    "empty board missing status onboarding preset button",
+      ].find((btn) => btn.textContent?.includes("Создать колонки (5)")),
+    "empty board missing apply template button",
   );
   presetBtn.click();
   await waitFor(() => {
@@ -519,17 +623,140 @@ async function check() {
       el.textContent?.trim(),
     );
     return (
-      labels.includes("К выполнению") &&
-      labels.includes("В работе") &&
-      labels.includes("Готово")
+      labels.includes("Идеи") &&
+      labels.includes("Черновик") &&
+      labels.includes("Оформление") &&
+      labels.includes("Запланировано") &&
+      labels.includes("Вышло")
     );
-  }, "default statuses were not created on empty board");
+  }, "content template statuses were not created on empty board");
   const newBoard = allBoards.find((b) => b.id === expectedBoardId);
   if (
-    !newBoard?.columns.some((c) => c.name === "Готово" && c.is_complete) ||
-    newBoard.columns.length !== 3
+    !newBoard?.columns.some((c) => c.name === "Вышло" && c.is_complete) ||
+    newBoard.columns.length !== 5
   )
-    throw Error("default preset columns mismatch");
+    throw Error("content preset columns mismatch");
+
+  // Save current board's columns as a space template from BoardSettings menu
+  const actionsBtn = await waitFor(
+    () =>
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Действия с доской"]',
+      ),
+    "board actions button missing on new board",
+  );
+  actionsBtn.click();
+  const saveTplBtn = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          ".board-settings-popover button",
+        ),
+      ].find((btn) => btn.textContent?.includes("Сохранить как шаблон")),
+    "save template action missing",
+  );
+  saveTplBtn.click();
+  const saveDialogInput = await waitFor(
+    () =>
+      document.querySelector<HTMLInputElement>(
+        'dialog[open] input[name="name"]',
+      ),
+    "save template dialog did not open",
+  );
+  saveDialogInput.form!.requestSubmit();
+  await waitFor(
+    () =>
+      !document.querySelector("dialog[open]") && savedTemplates.length === 1,
+    "space column template was not saved",
+  );
+
+  // Open "Добавить из шаблона" on populated board, verify duplicate highlight & add missing columns
+  actionsBtn.click();
+  const applyTplBtn = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          ".board-settings-popover button",
+        ),
+      ].find((btn) => btn.textContent?.includes("Добавить из шаблона")),
+    "add from template action missing",
+  );
+  applyTplBtn.click();
+  const savedTab = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "dialog[open] .template-source-tab",
+        ),
+      ].find((btn) => btn.textContent?.includes("Свои")),
+    "Saved templates tab missing in Add from template dialog",
+  );
+  savedTab.click();
+  const savedCard = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "dialog[open] .template-card",
+        ),
+      ].find(
+        (btn) => btn.querySelector("strong")?.textContent?.trim() === "Релиз",
+      ),
+    "saved space template card missing in Add from template dialog",
+  );
+  savedCard.click();
+  await waitFor(
+    () =>
+      document.querySelectorAll("dialog[open] li[data-duplicate]").length ===
+        5 &&
+      Boolean(
+        [
+          ...document.querySelectorAll<HTMLButtonElement>(
+            "dialog[open] .board-setup-actions button",
+          ),
+        ].find(
+          (btn) =>
+            btn.disabled && btn.textContent?.includes("Все колонки уже есть"),
+        ),
+      ),
+    "duplicate columns were not highlighted and disabled",
+  );
+  // Switch back to Built-in Templates tab, pick Basic preset (3 new columns) and apply cleanly
+  const builtinTab = [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      "dialog[open] .template-source-tab",
+    ),
+  ].find((btn) => btn.textContent?.includes("Шаблоны"))!;
+  builtinTab.click();
+  const basicCard = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "dialog[open] .template-card",
+        ),
+      ].find(
+        (btn) => btn.querySelector("strong")?.textContent?.trim() === "Базовый",
+      ),
+    "Basic template card missing",
+  );
+  basicCard.click();
+  const addThreeBtn = await waitFor(
+    () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "dialog[open] .board-setup-actions button",
+        ),
+      ].find(
+        (btn) =>
+          !btn.disabled && btn.textContent?.includes("Добавить колонки (3)"),
+      ),
+    "add 3 columns button missing",
+  );
+  addThreeBtn.click();
+  await waitFor(
+    () =>
+      !document.querySelector("dialog[open]") && newBoard.columns.length === 8,
+    "basic preset columns were not appended to populated board",
+  );
   return "ok";
 }
 void check().then(

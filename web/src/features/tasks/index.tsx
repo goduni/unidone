@@ -27,6 +27,11 @@ import { TaskCalendar } from "./calendar";
 import { BoardSummary } from "./summary";
 import { useBoardDrag } from "./board-drag";
 import { api } from "../../shared/http";
+import {
+  applyBoardColumns,
+  spaceIdFromPath,
+  type ColumnSpec,
+} from "../../shared/column-templates";
 import { Result, useRead } from "../../shared/read";
 import type { ReactNode } from "react";
 import { ColumnDraft, CreateTask, EmptyBoardSetup } from "./create";
@@ -89,6 +94,7 @@ type BoardProps = {
   columnActions?:
     | {
         create: (name: string, isComplete: boolean) => Promise<string>;
+        applyBatch?: ((columns: ColumnSpec[]) => Promise<void>) | undefined;
         rename: (id: string, name: string) => Promise<void>;
         move?: ((id: string, position: number) => Promise<void>) | undefined;
       }
@@ -686,6 +692,14 @@ export function BoardTasks({
               )}
               {!calendarView && columns.length === 0 && columnActions && (
                 <EmptyBoardSetup
+                  spaceId={spaceIdFromPath(project)}
+                  boardId={id}
+                  applyBatch={
+                    columnActions.applyBatch ??
+                    (async (specs) => {
+                      await applyBoardColumns(boardPath, specs);
+                    })
+                  }
                   create={columnActions.create}
                   committed={data.reload}
                   saved={setCreatedColumn}

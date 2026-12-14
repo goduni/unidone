@@ -1,4 +1,6 @@
 import { useRead, Result } from "../../shared/read";
+import type { ColumnSpec } from "../../shared/column-templates";
+import { ColumnTemplateBuilder } from "../../shared/column-template-picker";
 import { InlineNameForm } from "../../shared/forms";
 import { problem } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
@@ -149,10 +151,16 @@ export function ColumnDraft({
 }
 
 export function EmptyBoardSetup({
+  spaceId,
+  boardId,
+  applyBatch,
   create,
   committed,
   saved,
 }: {
+  spaceId: string;
+  boardId: string;
+  applyBatch: (columns: ColumnSpec[]) => Promise<void>;
   create: (name: string, isComplete: boolean) => Promise<string>;
   committed: () => void;
   saved: (id: string) => void;
@@ -165,31 +173,20 @@ export function EmptyBoardSetup({
   const completeRef = useRef(false);
   const pending = useRef(false);
 
-  const preset: readonly (readonly [string, boolean])[] = [
-    [tr("К выполнению", "To do"), false],
-    [tr("В работе", "In progress"), false],
-    [tr("Готово", "Done"), true],
-  ];
-
   function updateComplete(next: boolean) {
     completeRef.current = next;
     setComplete(next);
   }
 
-  async function createDefaults() {
-    if (pending.current) return;
+  async function applyTemplate(columns: ColumnSpec[]) {
+    if (pending.current || columns.length === 0) return;
     pending.current = true;
     setBusy(true);
     setError("");
-    let created = 0;
     try {
-      for (const [name, isComplete] of preset) {
-        await create(name, isComplete);
-        created++;
-      }
+      await applyBatch(columns);
       committed();
     } catch (cause) {
-      if (created > 0) committed();
       setError(problem(cause));
     } finally {
       pending.current = false;
@@ -208,18 +205,10 @@ export function EmptyBoardSetup({
         </h2>
         <p>
           {tr(
-            "Добавьте этапы работы, чтобы создавать задачи. Перетаскивание карточки в другую колонку меняет её статус, а задачи в завершающем статусе считаются закрытыми.",
-            "Add workflow stages to start creating tasks. Moving a card to another column updates its status, and tasks in a completion status count as done.",
+            "Выберите шаблон колонок или добавьте свою. Перетаскивание карточки в другую колонку меняет её статус, а задачи в завершающем статусе считаются закрытыми.",
+            "Pick a column template or add your own. Moving a card to another column updates its status, and tasks in a completion status count as done.",
           )}
         </p>
-        <ul className="board-setup-preview" aria-hidden="true">
-          {preset.map(([name, isComplete], index) => (
-            <li key={name}>
-              <StatusMark done={isComplete} index={index} />
-              <span>{name}</span>
-            </li>
-          ))}
-        </ul>
         {error && <Feedback kind="error">{error}</Feedback>}
         {custom ? (
           <div className="board-setup-custom">
@@ -269,28 +258,25 @@ export function EmptyBoardSetup({
             />
           </div>
         ) : (
-          <div className="board-setup-actions">
-            <Button
-              variant="primary"
-              disabled={busy}
-              aria-busy={busy || undefined}
-              onClick={() => void createDefaults()}
-            >
-              <Icon name="plus" size={14} />
-              {tr("Создать базовые статусы", "Create default statuses")}
-            </Button>
-            <Button
-              variant="quiet"
-              disabled={busy}
-              onClick={() => {
-                setError("");
-                updateComplete(false);
-                setCustom(true);
-              }}
-            >
-              {tr("Добавить свой статус", "Add custom status")}
-            </Button>
-          </div>
+          <ColumnTemplateBuilder
+            spaceId={spaceId}
+            currentBoardId={boardId}
+            busy={busy}
+            onApply={applyTemplate}
+            secondaryAction={
+              <Button
+                variant="quiet"
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  updateComplete(false);
+                  setCustom(true);
+                }}
+              >
+                {tr("Добавить свой статус", "Add custom status")}
+              </Button>
+            }
+          />
         )}
       </div>
     </div>

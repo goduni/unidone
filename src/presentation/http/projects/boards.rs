@@ -6,7 +6,7 @@ use self::response::BoardResponse;
 use super::{CurrentAccount, input::ProjectPath};
 use crate::application::{
     auth::Auth,
-    projects::{BoardChange, ProjectFailure, SharedBoards},
+    projects::{BoardChange, ColumnSpec, ProjectFailure, SharedBoards},
 };
 use axum::{
     Extension, Json, Router,
@@ -28,6 +28,7 @@ pub(super) fn routes() -> Router<Auth> {
         .route("/", get(list).post(create))
         .route("/{board}", get(one).patch(rename).delete(remove))
         .route("/{board}/columns", post(columns::add))
+        .route("/{board}/columns/batch", post(columns::add_batch))
         .route(
             "/{board}/columns/{column}",
             put(columns::edit)
@@ -46,6 +47,14 @@ struct Name {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateBoard {
+    name: String,
+    #[serde(default)]
+    columns: Vec<ColumnSpec>,
+}
+
 async fn list(
     Extension(store): Extension<SharedBoards>,
     actor: CurrentAccount,
@@ -59,9 +68,11 @@ async fn create(
     Extension(store): Extension<SharedBoards>,
     actor: CurrentAccount,
     Path(path): Path<ProjectPath>,
-    Input(input): Input<Name>,
+    Input(input): Input<CreateBoard>,
 ) -> Result<(StatusCode, Json<BoardResponse>), ProjectFailure> {
-    let board = store.create_board(path.access(&actor), input.name).await?;
+    let board = store
+        .create_board(path.access(&actor), input.name, input.columns)
+        .await?;
     Ok((StatusCode::CREATED, Json(BoardResponse::from(&board))))
 }
 

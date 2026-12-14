@@ -23,6 +23,14 @@ pub(crate) enum ProjectFailure {
     LabelNameTaken,
     #[error("Label name must contain 1 to 40 printable characters.")]
     InvalidLabelName,
+    #[error("Column template unavailable in this space.")]
+    TemplateUnavailable,
+    #[error("A column template with this name already exists in the space.")]
+    TemplateNameTaken,
+    #[error("Template name must contain 1 to 80 printable characters.")]
+    InvalidTemplateName,
+    #[error("Provide between 1 and 20 non-blank column names up to 80 characters each.")]
+    InvalidColumnBatch,
     #[error("Comment unavailable on this task. List its comments to obtain a current comment ID.")]
     CommentUnavailable,
     #[error("Reply target unavailable. Choose a comment on this task.")]
@@ -93,6 +101,10 @@ pub(crate) enum ProjectFailure {
     ProjectAdminRequired,
     #[error("Creating a project requires the space administrator or owner role.")]
     SpaceAdminRequired,
+    #[error(
+        "Managing column templates requires a space administrator or active project administrator role."
+    )]
+    TemplateManagementRequired,
     #[error("Move the tasks out of this column before deleting it.")]
     ColumnOccupied,
     #[error(transparent)]

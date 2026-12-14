@@ -1,4 +1,5 @@
 import { api, write } from "../../shared/http";
+import type { ColumnSpec } from "../../shared/column-templates";
 import {
   list,
   nullable,
@@ -82,12 +83,14 @@ export function uploadAvatar(path: string, body: Blob) {
     });
   });
 }
-async function createNamed(endpoint: string, name: string) {
-  const response = await write("/api" + endpoint, "POST", { name });
+export async function createBoard(
+  projectPath: string,
+  name: string,
+  columns: readonly ColumnSpec[] = [],
+) {
+  const body = columns.length > 0 ? { name, columns } : { name };
+  const response = await write("/api" + projectPath + "/boards", "POST", body);
   return object({ id: str })(response).id;
-}
-export function createBoard(projectPath: string, name: string) {
-  return createNamed(projectPath + "/boards", name);
 }
 export async function addColumn(
   boardPath: string,

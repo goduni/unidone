@@ -101,7 +101,10 @@ async fn delete_column(tx: &mut Write, board: Uuid, id: Uuid) -> Result<(), Proj
     Ok(())
 }
 
-async fn save_columns(tx: &mut Write, board: &Board) -> Result<(), ProjectFailure> {
+pub(in super::super) async fn save_columns(
+    tx: &mut Write,
+    board: &Board,
+) -> Result<(), ProjectFailure> {
     let columns = board.columns();
     let ids: Vec<_> = columns.iter().map(crate::BoardColumn::id).collect();
     let names: Vec<_> = columns.iter().map(crate::BoardColumn::name).collect();

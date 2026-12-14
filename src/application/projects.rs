@@ -1,5 +1,9 @@
 mod boards;
-pub(crate) use boards::{BoardChange, BoardStore, EditColumn, SharedBoards};
+pub(crate) use boards::{
+    BoardChange, BoardLayoutView, BoardStore, ColumnBatchOutcome, ColumnSpec, ColumnTemplateView,
+    CreateColumnTemplate, EditColumn, SharedBoards, SpaceColumnTemplates, append_unique_columns,
+    validate_column_specs, validate_template_name,
+};
 mod error;
 mod model;
 pub(crate) use model::{
@@ -14,15 +18,23 @@ pub(crate) use error::ProjectFailure;
 use std::time::SystemTime;
 pub(crate) use store::{ProjectStore, SharedProjects};
 
+pub(crate) struct ProjectCreation {
+    pub details: NewProject,
+    pub columns: Vec<ColumnSpec>,
+    pub avatar: Option<super::avatars::NewAvatar>,
+}
+
 pub(crate) async fn create(
     store: &dyn ProjectStore,
     access: SpaceAccess,
-    details: NewProject,
-    avatar: Option<super::avatars::NewAvatar>,
+    creation: ProjectCreation,
 ) -> Result<VisibleProject, ProjectFailure> {
     let at = SystemTime::now();
-    let (mut project, board) = Project::create(access.space, details, at)?;
-    if let Some(photo) = avatar {
+    let (mut project, mut board) = Project::create(access.space, creation.details, at)?;
+    if !creation.columns.is_empty() {
+        let _ = append_unique_columns(&mut board, creation.columns, at)?;
+    }
+    if let Some(photo) = creation.avatar {
         let url = photo
             .stage(super::avatars::AvatarOwner::Project(project.id()))
             .await

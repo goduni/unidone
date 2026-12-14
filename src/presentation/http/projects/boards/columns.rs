@@ -2,7 +2,9 @@ use super::BoardPath;
 use crate::presentation::http::extract::{Input, Path};
 use crate::{
     Completion,
-    application::projects::{BoardChange, EditColumn, ProjectFailure, SharedBoards},
+    application::projects::{
+        BoardChange, ColumnBatchOutcome, ColumnSpec, EditColumn, ProjectFailure, SharedBoards,
+    },
     presentation::http::session::CurrentAccount,
 };
 use axum::{Extension, Json, http::StatusCode};
@@ -73,6 +75,28 @@ pub(super) struct NewColumn {
     name: String,
     #[serde(default)]
     is_complete: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ColumnBatch {
+    columns: Vec<ColumnSpec>,
+}
+
+pub(super) async fn add_batch(
+    Extension(store): Extension<SharedBoards>,
+    actor: CurrentAccount,
+    Path(path): Path<BoardPath>,
+    Input(input): Input<ColumnBatch>,
+) -> Result<Json<ColumnBatchOutcome>, ProjectFailure> {
+    let outcome = store
+        .apply_columns(
+            actor.project_access(path.space, path.project),
+            path.board,
+            input.columns,
+        )
+        .await?;
+    Ok(Json(outcome))
 }
 
 pub(super) async fn add(

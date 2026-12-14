@@ -3,6 +3,7 @@ mod boards;
 mod labels;
 mod members;
 pub(super) mod read;
+mod templates;
 mod write;
 
 use self::access::Write;

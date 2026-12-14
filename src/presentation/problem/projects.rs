@@ -83,6 +83,10 @@ const fn classification(failure: &ProjectFailure) -> Classification {
         Failure::LabelUnavailable => (MISSING, "label_not_found", Some("label_id")),
         Failure::LabelNameTaken => (CONFLICT, "label_name_taken", Some("name")),
         Failure::InvalidLabelName => (INVALID, "invalid_label_name", Some("name")),
+        Failure::TemplateUnavailable => (MISSING, "column_template_not_found", Some("template_id")),
+        Failure::TemplateNameTaken => (CONFLICT, "column_template_name_taken", Some("name")),
+        Failure::InvalidTemplateName => (INVALID, "invalid_column_template_name", Some("name")),
+        Failure::InvalidColumnBatch => (INVALID, "invalid_column_batch", Some("columns")),
         Failure::CommentUnavailable => (MISSING, "comment_unavailable", Some("comment_id")),
         Failure::ReplyUnavailable => (MISSING, "comment_unavailable", Some("reply_to_id")),
         Failure::InvalidTaskKey(field) => (INVALID, "invalid_task_key", Some(field)),
@@ -132,6 +136,7 @@ const fn classification(failure: &ProjectFailure) -> Classification {
             (DENIED, "insufficient_project_role", None)
         }
         Failure::SpaceAdminRequired => (DENIED, "insufficient_space_role", None),
+        Failure::TemplateManagementRequired => (DENIED, "insufficient_template_role", None),
         Failure::BoardOccupied => (CONFLICT, "board_has_columns", None),
         Failure::ColumnOccupied => (CONFLICT, "column_has_tasks", None),
         Failure::TaskOccupied => (CONFLICT, "task_has_contents", None),

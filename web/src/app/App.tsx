@@ -1,4 +1,5 @@
 import { syncPush } from "../shared/browser-push";
+import { applyBoardColumns } from "../shared/column-templates";
 import { ResourceLink } from "../shared/controls";
 import { useLocale, useTr, type Locale } from "../shared/i18n";
 import { saveAccountLocale } from "../shared/profile";
@@ -813,6 +814,10 @@ function ProjectPage({
                         const id = await addColumn(boardPath, name, isComplete);
                         data.reload();
                         return id;
+                      },
+                      applyBatch: async (columns) => {
+                        await applyBoardColumns(boardPath, columns);
+                        data.reload();
                       },
                       rename: async (column, name) => {
                         await setColumn(boardPath, column, {

@@ -1,17 +1,26 @@
 mod read;
 mod save;
+pub(super) use save::save_columns;
 
 use super::{
     PgProjects,
     access::{self, Write},
-    write,
+    templates, write,
 };
 use crate::{
     Board,
-    application::projects::{BoardChange, BoardStore, EditColumn, ProjectAccess, ProjectFailure},
+    application::{
+        projects::{
+            BoardChange, BoardStore, ColumnBatchOutcome, ColumnSpec, ColumnTemplateView,
+            CreateColumnTemplate, EditColumn, ProjectAccess, ProjectFailure, SpaceColumnTemplates,
+            append_unique_columns,
+        },
+        spaces::SpaceAccess,
+    },
 };
 use async_trait::async_trait;
 use std::time::SystemTime;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[async_trait]
@@ -31,14 +40,40 @@ impl BoardStore for PgProjects {
         &self,
         access: ProjectAccess,
         name: String,
+        columns: Vec<ColumnSpec>,
     ) -> Result<Board, ProjectFailure> {
         let mut tx = board_management(&self.pool, access).await?;
-        let board = Board::new(access.project, name, SystemTime::now())?;
+        let at = SystemTime::now();
+        let mut board = Board::new(access.project, name, at)?;
+        if !columns.is_empty() {
+            let _ = append_unique_columns(&mut board, columns, at)?;
+        }
         let stored = write::insert_board(&mut tx, &board, write::BoardOrigin::Custom).await?;
         access::commit(tx).await?;
         self.events
             .project_changed(access.scope.space, access.project);
         Ok(stored)
+    }
+
+    async fn apply_columns(
+        &self,
+        access: ProjectAccess,
+        board: Uuid,
+        columns: Vec<ColumnSpec>,
+    ) -> Result<ColumnBatchOutcome, ProjectFailure> {
+        let mut tx = board_management(&self.pool, access).await?;
+        read::lock(&mut tx, access.project, board).await?;
+        let mut target = load_board(&mut tx, access, board).await?;
+        let outcome = append_unique_columns(&mut target, columns, SystemTime::now())?;
+        if outcome.added > 0 {
+            persist_batch_columns(&mut tx, &target).await?;
+        }
+        access::commit(tx).await?;
+        if outcome.added > 0 {
+            self.events
+                .project_changed(access.scope.space, access.project);
+        }
+        Ok(outcome)
     }
 
     async fn edit_column(
@@ -91,6 +126,44 @@ impl BoardStore for PgProjects {
             .project_changed(access.scope.space, access.project);
         Ok(())
     }
+
+    async fn column_templates(
+        &self,
+        scope: SpaceAccess,
+    ) -> Result<SpaceColumnTemplates, ProjectFailure> {
+        templates::list(&self.pool, scope).await
+    }
+
+    async fn create_column_template(
+        &self,
+        scope: SpaceAccess,
+        input: CreateColumnTemplate,
+    ) -> Result<ColumnTemplateView, ProjectFailure> {
+        let created = templates::create(&self.pool, scope, input).await?;
+        self.events.space_changed(scope.space);
+        Ok(created)
+    }
+
+    async fn delete_column_template(
+        &self,
+        scope: SpaceAccess,
+        template: Uuid,
+    ) -> Result<(), ProjectFailure> {
+        templates::delete(&self.pool, scope, template).await?;
+        self.events.space_changed(scope.space);
+        Ok(())
+    }
+}
+
+async fn persist_batch_columns(tx: &mut Write, board: &Board) -> Result<(), ProjectFailure> {
+    save_columns(tx, board).await?;
+    let _ = sqlx::query("UPDATE boards SET updated_at=$2 WHERE id=$1")
+        .bind(board.id())
+        .bind(OffsetDateTime::from(board.updated_at()))
+        .execute(&mut **tx)
+        .await
+        .map_err(write::project_write_error("update board timestamp"))?;
+    Ok(())
 }
 
 async fn load_board(

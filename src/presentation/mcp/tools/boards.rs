@@ -95,7 +95,9 @@ impl Tracker {
         let access = self.project(input.space_id, &input.project_key).await?;
         let store = &self.stores.boards;
         let board_id = match input.command {
-            BoardCommand::Create { name } => store.create_board(access, name).await?.id(),
+            BoardCommand::Create { name } => {
+                store.create_board(access, name, Vec::new()).await?.id()
+            }
             BoardCommand::Update { board_id, changes } => {
                 store
                     .change_board(access, board_id, BoardChange::Rename(changes.name))

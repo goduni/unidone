@@ -78,8 +78,13 @@ impl Tracker {
                     avatar_url,
                     description,
                 };
+                let creation = projects::ProjectCreation {
+                    details,
+                    columns: Vec::new(),
+                    avatar: None,
+                };
                 let created =
-                    projects::create(self.stores.projects.as_ref(), scope, details, None).await?;
+                    projects::create(self.stores.projects.as_ref(), scope, creation).await?;
                 return Ok(Json(ProjectKey {
                     project_key: created.project.key().into(),
                 }));

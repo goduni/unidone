@@ -106,6 +106,26 @@ function problemByCode(code: string): string | null {
         "Проверьте корректность введённых значений.",
         "Check that all entered values are valid.",
       );
+    case "column_template_name_taken":
+      return tr(
+        "Шаблон с таким названием уже есть в этом пространстве.",
+        "A column template with this name already exists in this space.",
+      );
+    case "invalid_column_template_name":
+      return tr(
+        "Название шаблона должно содержать от 1 до 80 символов.",
+        "Template name must be between 1 and 80 characters.",
+      );
+    case "invalid_column_batch":
+      return tr(
+        "Укажите от 1 до 20 непустых названий колонок.",
+        "Provide between 1 and 20 non-blank column names.",
+      );
+    case "insufficient_template_role":
+      return tr(
+        "Для управления шаблонами колонок нужны права администратора пространства или активного проекта.",
+        "Managing column templates requires a space administrator or active project administrator role.",
+      );
     default:
       return null;
   }

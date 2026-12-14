@@ -113,7 +113,10 @@ pub(super) async fn insert_board(
     .fetch_one(&mut **tx)
     .await
     .map_err(project_write_error("insert board"))?;
-    Ok(row.into_board(Vec::new()))
+    if !board.columns().is_empty() {
+        super::boards::save_columns(tx, board).await?;
+    }
+    Ok(row.into_board(board.columns().to_vec()))
 }
 
 async fn insert_creator(

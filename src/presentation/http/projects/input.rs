@@ -1,7 +1,10 @@
 use super::super::session::CurrentAccount;
 use crate::{
     NewProject,
-    application::projects::{ProjectAccess, ProjectChange},
+    application::{
+        avatars::NewAvatar,
+        projects::{ColumnSpec, ProjectAccess, ProjectChange, ProjectCreation},
+    },
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -28,15 +31,21 @@ pub(super) struct CreateProject {
     name: String,
     avatar_url: Option<String>,
     description: Option<String>,
+    #[serde(default)]
+    columns: Vec<ColumnSpec>,
 }
 
 impl CreateProject {
-    pub(super) fn into_details(self) -> NewProject {
-        NewProject {
-            key: self.key,
-            name: self.name,
-            avatar_url: self.avatar_url,
-            description: self.description,
+    pub(super) fn into_creation(self, avatar: Option<NewAvatar>) -> ProjectCreation {
+        ProjectCreation {
+            details: NewProject {
+                key: self.key,
+                name: self.name,
+                avatar_url: self.avatar_url,
+                description: self.description,
+            },
+            columns: self.columns,
+            avatar,
         }
     }
 }
