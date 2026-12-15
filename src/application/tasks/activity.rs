@@ -3,22 +3,24 @@ use crate::application::{
     comments::{Author, TimelineKey, parse_timeline_cursor},
     projects::ProjectFailure,
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub(crate) struct TaskActivity {
     pub id: Uuid,
     pub kind: String,
     pub actor: Author,
     pub details: Value,
     #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
     pub created_at: OffsetDateTime,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub(crate) struct ActivityPage {
     pub activities: Vec<TaskActivity>,
     pub next_cursor: Option<String>,
@@ -34,6 +36,10 @@ pub(crate) struct ActivityPageRequest {
 type ActivityResult<T> = Result<T, ProjectFailure>;
 
 impl ActivityPageRequest {
+    pub(crate) const fn new(cursor: Option<String>, limit: Option<u8>) -> Self {
+        Self { cursor, limit }
+    }
+
     pub(crate) fn limit(&self) -> ActivityResult<u8> {
         let limit = self.limit.unwrap_or(50);
         if !(1..=100).contains(&limit) {

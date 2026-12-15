@@ -57,7 +57,7 @@ impl Tracker {
     }
     #[tool(
         meta = extended_protection(),
-        description = "Create, update or delete a project. Updates preserve omitted settings. Use changes.archived to archive or restore. Deleting contents requires delete_contents=true.",
+        description = "Create, update or delete a project. Optionally supply initial columns for the first board when creating. Updates preserve omitted settings. Use changes.archived to archive or restore. Deleting contents requires delete_contents=true.",
         annotations(destructive_hint = true)
     )]
     async fn manage_project(
@@ -71,6 +71,7 @@ impl Tracker {
                 name,
                 avatar_url,
                 description,
+                columns,
             } => {
                 let details = NewProject {
                     key,
@@ -80,7 +81,7 @@ impl Tracker {
                 };
                 let creation = projects::ProjectCreation {
                     details,
-                    columns: Vec::new(),
+                    columns,
                     avatar: None,
                 };
                 let created =

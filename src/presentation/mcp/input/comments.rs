@@ -28,4 +28,9 @@ pub(in super::super) enum Command {
     Delete {
         comment_id: Uuid,
     },
+    ToggleReaction {
+        comment_id: Uuid,
+        /// Non-empty emoji token (1-32 chars, no whitespace), for example "👍".
+        emoji: String,
+    },
 }

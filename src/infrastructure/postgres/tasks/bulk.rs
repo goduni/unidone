@@ -4,9 +4,12 @@ use crate::{
     application::{
         field::Field,
         projects::ProjectAccess,
-        tasks::{BulkEditOutcome, BulkEditTasks, ColumnMove, EditTask, TaskIds, TaskView},
+        tasks::{
+            BulkEditOutcome, BulkEditTarget, BulkEditTasks, ColumnMove, EditTask, TaskIds, TaskView,
+        },
     },
 };
+use sqlx::types::Decimal;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -15,8 +18,9 @@ pub(super) async fn apply(
     access: ProjectAccess,
     input: &BulkEditTasks,
 ) -> Result<BulkEditOutcome, ProjectFailure> {
-    let task_ids = validate_request(input)?;
+    let target = validate_request(input)?;
     let target_column = validate_targets(tx, access.project, input).await?;
+    let task_ids = resolve_target(tx, access.project, target).await?;
     if let Some(column) = target_column.as_ref() {
         lock_affected_boards(tx, access.project, &task_ids, column.board_id()).await?;
     }
@@ -56,15 +60,48 @@ async fn apply_one(
     write::edit_prevalidated(tx, target).await
 }
 
-fn validate_request(input: &BulkEditTasks) -> Result<TaskIds, ProjectFailure> {
-    let task_ids = input.unique_task_ids()?;
+fn validate_request(input: &BulkEditTasks) -> Result<BulkEditTarget, ProjectFailure> {
+    let target = input.unique_target()?;
     if !input.has_changes() {
         return Err(ProjectFailure::InvalidBulkEdit(
             "changes",
             "Choose at least one field to update.",
         ));
     }
-    Ok(task_ids)
+    Ok(target)
+}
+
+async fn resolve_target(
+    tx: &mut Write,
+    project: Uuid,
+    target: BulkEditTarget,
+) -> Result<TaskIds, ProjectFailure> {
+    match target {
+        BulkEditTarget::Ids(ids) => Ok(ids),
+        BulkEditTarget::Numbers(numbers) => resolve_numbers(tx, project, &numbers).await,
+    }
+}
+
+async fn resolve_numbers(
+    tx: &mut Write,
+    project: Uuid,
+    numbers: &[u64],
+) -> Result<TaskIds, ProjectFailure> {
+    let decimals: Vec<Decimal> = numbers.iter().copied().map(Decimal::from).collect();
+    let ids: TaskIds = sqlx::query_scalar(
+        "SELECT id FROM tasks WHERE project_id = $1 AND number = ANY($2) ORDER BY id",
+    )
+    .bind(project)
+    .bind(&decimals)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(ProjectFailure::storage(
+        "resolve tasks by number for bulk edit",
+    ))?;
+    if ids.len() != numbers.len() {
+        return Err(ProjectFailure::TaskUnavailable);
+    }
+    Ok(ids)
 }
 
 async fn validate_targets(

@@ -11,8 +11,8 @@ mod store;
 
 pub(crate) use key::TaskKey;
 pub(crate) use model::{
-    BulkEditOutcome, BulkEditTasks, BulkLabelEdit, ColumnMove, CreateTask, EditTask,
-    SEARCH_PAGE_SIZE, TaskIds, TaskSearch, TaskView,
+    BulkEditOutcome, BulkEditTarget, BulkEditTasks, BulkLabelEdit, ColumnMove, CreateTask,
+    EditTask, MAX_BULK_TASKS, SEARCH_PAGE_SIZE, TaskIds, TaskSearch, TaskView,
 };
 pub(crate) use store::{SharedTasks, TaskStore};
 

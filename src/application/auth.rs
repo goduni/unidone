@@ -18,7 +18,7 @@ mod ports;
 
 use account::validate_token_name;
 pub(crate) use account::{
-    AccountRole, AccountSummary, IssuedToken, PasswordResetPreview, PersonalToken,
+    AccountRole, AccountSummary, ActorProfile, IssuedToken, PasswordResetPreview, PersonalToken,
 };
 use bots::validate_bot_name;
 pub(crate) use bots::{
@@ -259,6 +259,13 @@ impl Auth {
     pub(crate) async fn token_actor(&self, token: &str) -> Result<Uuid, AuthError> {
         self.accounts
             .token_actor(token)
+            .await?
+            .ok_or(AuthError::Unauthorized)
+    }
+
+    pub(crate) async fn actor_profile(&self, user: Uuid) -> Result<ActorProfile, AuthError> {
+        self.accounts
+            .actor_profile(user)
             .await?
             .ok_or(AuthError::Unauthorized)
     }

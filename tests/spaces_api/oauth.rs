@@ -389,3 +389,57 @@ async fn assert_bot_connection_disconnects(owner: &Client, bot_id: &str, bearer:
         401
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database"]
+async fn base_oauth_scope_allows_new_task_tools_and_blocks_management_tools() {
+    let app = App::register().await;
+    let space = app.user.create().await;
+    let space_id = space.rsplit('/').next().expect("space id");
+    let _ = super::project_api::project(&app.user, &space, "WEB").await;
+    let issued = app.tokens().await;
+    let bearer = issued["access_token"].as_str().expect("base token");
+    assert_base_oauth_reads(&app.user, bearer, space_id).await;
+    assert_base_oauth_blocks_management(&app.user, bearer, space_id).await;
+}
+
+async fn assert_base_oauth_reads(user: &Client, bearer: &str, space_id: &str) {
+    let whoami = call_oauth_ok(user, bearer, "whoami", json!({})).await;
+    assert_eq!(whoami["user_id"], json!(user.id()));
+    let deadlines = call_oauth_ok(user, bearer, "list_deadlines", json!({})).await;
+    assert_eq!(deadlines["tasks"], json!([]));
+    let search_args = json!({"space_id": space_id});
+    let search = call_oauth_ok(user, bearer, "search_space_tasks", search_args).await;
+    assert_eq!(search["tasks"], json!([]));
+    let ctx_args = json!({"space_id": space_id, "project_key": "WEB"});
+    let ctx = call_oauth_ok(user, bearer, "get_project_context", ctx_args).await;
+    assert_eq!(ctx["permissions"]["create_task"]["allowed"], true);
+    assert!(ctx["permissions"].get("bulk_edit_tasks").is_none());
+}
+
+async fn assert_base_oauth_blocks_management(user: &Client, bearer: &str, space_id: &str) {
+    let bulk = json!({"space_id": space_id, "project_key": "WEB", "task_keys": ["WEB-1"], "changes": {"priority": "low"}});
+    let activity = json!({"space_id": space_id, "task_key": "WEB-1"});
+    let list_tpl = json!({"space_id": space_id});
+    let create_tpl = json!({"space_id": space_id, "operation": "create", "name": "T", "columns": [{"name": "A"}]});
+    for (name, args) in [
+        ("bulk_edit_tasks", bulk),
+        ("list_task_activity", activity),
+        ("list_column_templates", list_tpl),
+        ("manage_column_template", create_tpl),
+    ] {
+        let denied = call_oauth(user, bearer, name, args).await;
+        assert!(denied["error"].is_object(), "{name} requires mcp.manage");
+    }
+}
+
+async fn call_oauth_ok(user: &Client, bearer: &str, name: &str, arguments: Value) -> Value {
+    let reply = call_oauth(user, bearer, name, arguments).await;
+    assert_ne!(reply["result"]["isError"], true, "{name} failed: {reply}");
+    reply["result"]["structuredContent"].clone()
+}
+
+async fn call_oauth(user: &Client, bearer: &str, name: &str, arguments: Value) -> Value {
+    let req = json!({"name": name, "arguments": arguments});
+    json_response(rpc(user, bearer, "tools/call", req).await, 200).await
+}

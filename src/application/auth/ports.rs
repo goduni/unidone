@@ -1,6 +1,6 @@
 use super::{
-    AcceptedInvite, AccountRole, AccountSummary, InvitePreview, IssueBotToken, IssuedInvite,
-    IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
+    AcceptedInvite, AccountRole, AccountSummary, ActorProfile, InvitePreview, IssueBotToken,
+    IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
     RegistrationInvite, RegistrationMode, ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
     error::AuthError,
 };
@@ -83,6 +83,7 @@ pub(crate) trait Accounts: Send + Sync {
     async fn end_session(&self, token: &str, endpoints: &[String]) -> Result<(), AuthError>;
     /// Resolves a live session for an active user.
     async fn by_session(&self, token: &str) -> Result<Option<AccountSummary>, AuthError>;
+    async fn actor_profile(&self, user: Uuid) -> Result<Option<ActorProfile>, AuthError>;
 }
 
 #[async_trait]

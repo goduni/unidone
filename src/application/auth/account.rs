@@ -45,6 +45,15 @@ pub(crate) struct AccountSummary {
     pub is_admin: bool,
 }
 
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ActorProfile {
+    pub user_id: Uuid,
+    pub name: String,
+    pub login: String,
+    pub locale: Locale,
+    pub is_bot: bool,
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum AccountRole {
     Standard,

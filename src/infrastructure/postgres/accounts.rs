@@ -8,10 +8,10 @@ use crate::{
     User,
     application::{
         auth::{
-            AcceptedInvite, AccountRole, AccountSummary, Accounts, AuthError, InsertAccount,
-            InvitePreview, IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability,
-            PasswordResetPreview, PersonalToken, RegistrationInvite, RegistrationMode,
-            ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
+            AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, AuthError,
+            InsertAccount, InvitePreview, IssueBotToken, IssuedInvite, IssuedServiceAccount,
+            LoginAvailability, PasswordResetPreview, PersonalToken, RegistrationInvite,
+            RegistrationMode, ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
         },
         events::LiveHub,
         shutdown::Shutdown,
@@ -348,6 +348,25 @@ impl Accounts for PgAccounts {
             .fetch_optional(&self.pool)
             .await
             .map_err(AuthError::internal("authenticate session"))
+    }
+
+    async fn actor_profile(&self, user: Uuid) -> Result<Option<ActorProfile>, AuthError> {
+        let row: Option<(Uuid, String, String, String, bool)> = sqlx::query_as(
+            "SELECT id, name, login, locale, is_bot FROM users WHERE id = $1 AND is_active",
+        )
+        .bind(user)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(AuthError::internal("load actor profile"))?;
+        Ok(
+            row.map(|(user_id, name, login, locale, is_bot)| ActorProfile {
+                user_id,
+                name,
+                login,
+                locale: Locale::from_db(&locale),
+                is_bot,
+            }),
+        )
     }
 }
 

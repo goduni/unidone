@@ -1,6 +1,7 @@
 use super::{ProjectAccess, ProjectFailure};
 use crate::{Board, BoardError, Completion, application::spaces::SpaceAccess};
 use async_trait::async_trait;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ const MAX_BATCH_COLUMNS: usize = 20;
 const MAX_COLUMN_NAME_CHARS: usize = 80;
 const MAX_TEMPLATE_NAME_CHARS: usize = 80;
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ColumnSpec {
     pub name: String,
@@ -28,17 +29,18 @@ pub(crate) struct ColumnBatchOutcome {
     pub skipped: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct ColumnTemplateView {
     pub id: Uuid,
     pub name: String,
     pub columns: Vec<ColumnSpec>,
     pub can_delete: bool,
     #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
     pub created_at: OffsetDateTime,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct BoardLayoutView {
     pub board_id: Uuid,
     pub board_name: String,
@@ -47,7 +49,7 @@ pub(crate) struct BoardLayoutView {
     pub columns: Vec<ColumnSpec>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct SpaceColumnTemplates {
     pub templates: Vec<ColumnTemplateView>,
     pub boards: Vec<BoardLayoutView>,

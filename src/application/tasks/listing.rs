@@ -1,4 +1,5 @@
 use crate::TaskPriority;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Decimal;
 use time::OffsetDateTime;
@@ -31,11 +32,11 @@ pub(crate) struct BoardTask {
 
 #[derive(sqlx::FromRow, Serialize)]
 pub(crate) struct SearchHit {
-    id: Uuid,
-    reference: String,
-    title: String,
-    project_id: Uuid,
-    project_name: String,
+    pub id: Uuid,
+    pub reference: String,
+    pub title: String,
+    pub project_id: Uuid,
+    pub project_name: String,
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -55,7 +56,7 @@ pub(crate) struct HitSearch {
     pub limit: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DeadlineScope {
     #[default]

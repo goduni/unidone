@@ -1,7 +1,10 @@
 use super::permissions::{Denial, Permissions};
 use crate::application::attachments::Attachment;
+use crate::application::comments::CommentReaction;
 use crate::application::moment::Moment;
 use crate::application::oauth::McpAccess;
+use crate::application::projects::ColumnBatchOutcome;
+use crate::application::tasks::{DeadlineTask, DeadlineTaskList, SearchHit};
 use crate::application::{projects, spaces};
 use crate::{
     Board, Completion, ProjectLabel, TaskPriority,
@@ -54,6 +57,7 @@ impl Context {
         visible: &VisibleProject,
         boards: &[Board],
         labels: Vec<ProjectLabel>,
+        access: McpAccess,
     ) -> Result<Self, ProjectFailure> {
         Ok(Self {
             project_key: visible.project.key().into(),
@@ -62,7 +66,7 @@ impl Context {
             description: visible.project.description().map(str::to_owned),
             role: visible.role.as_str(),
             archived: visible.project.archived_at().is_some(),
-            permissions: Permissions::for_project(visible, McpAccess::Tasks)?,
+            permissions: Permissions::for_project(visible, access)?,
             boards: boards.iter().map(Into::into).collect(),
             labels,
         })
@@ -203,8 +207,31 @@ impl SpaceContext {
 }
 
 #[derive(JsonSchema, Serialize)]
-pub(super) struct CreatedColumn {
-    pub column_id: Uuid,
+pub(super) struct ManagedColumn {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    column_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped: Option<usize>,
+}
+
+impl ManagedColumn {
+    pub(super) const fn single(column_id: Uuid) -> Self {
+        Self {
+            column_id: Some(column_id),
+            added: None,
+            skipped: None,
+        }
+    }
+
+    pub(super) const fn batch(outcome: ColumnBatchOutcome) -> Self {
+        Self {
+            column_id: None,
+            added: Some(outcome.added),
+            skipped: Some(outcome.skipped),
+        }
+    }
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -311,8 +338,108 @@ impl From<projects::MemberView> for Member {
     }
 }
 #[derive(Serialize, JsonSchema)]
-pub(super) struct CommentId {
-    pub comment_id: Uuid,
+pub(super) struct ManagedComment {
+    comment_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reactions: Option<Vec<CommentReaction>>,
+}
+
+impl ManagedComment {
+    pub(super) const fn plain(comment_id: Uuid) -> Self {
+        Self {
+            comment_id,
+            reactions: None,
+        }
+    }
+
+    pub(super) const fn with_reactions(comment_id: Uuid, reactions: Vec<CommentReaction>) -> Self {
+        Self {
+            comment_id,
+            reactions: Some(reactions),
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct TemplateId {
+    pub template_id: Uuid,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SpaceSearchHits {
+    pub tasks: Vec<SpaceTaskHit>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SpaceTaskHit {
+    task_key: String,
+    project_key: String,
+    project_name: String,
+    title: String,
+}
+
+impl From<SearchHit> for SpaceTaskHit {
+    fn from(hit: SearchHit) -> Self {
+        let project_key = project_key_from_task_key(&hit.reference);
+        Self {
+            task_key: hit.reference,
+            project_key,
+            project_name: hit.project_name,
+            title: hit.title,
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct DeadlineList {
+    tasks: Vec<DeadlineSummary>,
+    truncated: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct DeadlineSummary {
+    space_id: Uuid,
+    project_key: String,
+    project_name: String,
+    task_key: String,
+    title: String,
+    due_at: Moment,
+    priority: TaskPriority,
+    assignee_id: Option<Uuid>,
+    status_name: String,
+}
+
+impl From<DeadlineTaskList> for DeadlineList {
+    fn from(list: DeadlineTaskList) -> Self {
+        Self {
+            tasks: list.tasks.into_iter().map(Into::into).collect(),
+            truncated: list.truncated,
+        }
+    }
+}
+
+impl From<DeadlineTask> for DeadlineSummary {
+    fn from(task: DeadlineTask) -> Self {
+        let project_key = project_key_from_task_key(&task.reference);
+        Self {
+            space_id: task.space_id,
+            project_key,
+            project_name: task.project_name,
+            task_key: task.reference,
+            title: task.title,
+            due_at: Moment(task.due_at),
+            priority: task.priority,
+            assignee_id: task.assignee_id,
+            status_name: task.status_name,
+        }
+    }
+}
+
+fn project_key_from_task_key(task_key: &str) -> String {
+    task_key
+        .split_once('-')
+        .map_or(task_key, |(prefix, _)| prefix)
+        .to_owned()
 }
 
 #[derive(Serialize, JsonSchema)]

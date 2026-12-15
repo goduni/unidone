@@ -24,7 +24,6 @@ fn management_catalog() -> ToolRouter<Tracker> {
     for name in [
         "list_spaces",
         "list_projects",
-        "get_project_context",
         "list_project_members",
         "get_task",
     ] {
@@ -35,6 +34,7 @@ fn management_catalog() -> ToolRouter<Tracker> {
     tools.merge(Tracker::projects_router());
     tools.merge(Tracker::boards_router());
     tools.merge(Tracker::labels_router());
+    tools.merge(Tracker::tasks_router());
     tools.merge(Tracker::files_router());
     tools.merge(Tracker::comments_router());
     tools.merge(Tracker::notifications_router());

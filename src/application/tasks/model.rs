@@ -3,6 +3,7 @@ use crate::{
     BoardColumn, TaskError, TaskPriority,
     domain::task::{ProjectItem, TaskDraft, TaskWork},
 };
+use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::time::SystemTime;
@@ -96,8 +97,13 @@ pub(crate) enum BulkLabelEdit {
     Modify { add: Vec<Uuid>, remove: Vec<Uuid> },
 }
 
+pub(crate) enum BulkEditTarget {
+    Ids(Vec<Uuid>),
+    Numbers(Vec<u64>),
+}
+
 pub(crate) struct BulkEditTasks {
-    pub task_ids: Vec<Uuid>,
+    pub target: BulkEditTarget,
     pub column_id: Field<Uuid>,
     pub priority: Field<TaskPriority>,
     pub assignee_id: Field<Option<Uuid>>,
@@ -105,27 +111,21 @@ pub(crate) struct BulkEditTasks {
     pub labels: BulkLabelEdit,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct BulkEditOutcome {
     pub updated: usize,
 }
 
 impl BulkEditTasks {
-    pub(crate) fn unique_task_ids(&self) -> Result<TaskIds, ProjectFailure> {
-        let unique: TaskIds = self
-            .task_ids
-            .iter()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        if unique.is_empty() || unique.len() > MAX_BULK_TASKS {
-            return Err(ProjectFailure::InvalidBulkEdit(
-                "task_ids",
-                "Select between 1 and 100 tasks for a bulk edit.",
-            ));
+    pub(crate) fn unique_target(&self) -> Result<BulkEditTarget, ProjectFailure> {
+        match &self.target {
+            BulkEditTarget::Ids(ids) => {
+                dedup_bulk_targets(ids, "task_ids").map(BulkEditTarget::Ids)
+            }
+            BulkEditTarget::Numbers(numbers) => {
+                dedup_bulk_targets(numbers, "task_keys").map(BulkEditTarget::Numbers)
+            }
         }
-        Ok(unique)
     }
 
     pub(crate) const fn has_changes(&self) -> bool {
@@ -167,11 +167,29 @@ impl BulkEditTasks {
     }
 }
 
+type BulkResult<T> = Result<Vec<T>, ProjectFailure>;
+
+fn dedup_bulk_targets<T: Copy + Ord>(targets: &[T], field: &'static str) -> BulkResult<T> {
+    if targets.is_empty() || targets.len() > MAX_BULK_TASKS {
+        return Err(ProjectFailure::InvalidBulkEdit(
+            field,
+            "Select between 1 and 100 tasks for a bulk edit.",
+        ));
+    }
+    Ok(targets
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
+}
+
 #[derive(Default)]
 pub(crate) struct TaskSearch {
     pub query: Option<String>,
     pub assignee_id: Option<Uuid>,
     pub is_complete: Option<bool>,
+    pub board_id: Option<Uuid>,
     pub column_id: Option<Uuid>,
     pub parent_id: Option<Uuid>,
     pub priority: Option<TaskPriority>,

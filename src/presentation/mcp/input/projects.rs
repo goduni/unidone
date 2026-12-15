@@ -1,3 +1,4 @@
+use crate::application::projects::ColumnSpec;
 use crate::presentation::project_changes::Changes;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -22,6 +23,9 @@ pub(in super::super) enum Command {
         name: String,
         avatar_url: Option<String>,
         description: Option<String>,
+        /// Optional initial columns for the project's first board.
+        #[serde(default)]
+        columns: Vec<ColumnSpec>,
     },
     Update {
         changes: Changes,

@@ -85,6 +85,10 @@ impl OAuth {
         format!("{}, error=\"invalid_token\"", self.challenge())
     }
 
+    pub(crate) fn auth(&self) -> Auth {
+        self.auth.clone()
+    }
+
     pub(crate) async fn actor(&self, token: &str) -> Result<McpActor, AuthError> {
         if token.starts_with("oa_") {
             self.store.actor(token, &self.resource).await

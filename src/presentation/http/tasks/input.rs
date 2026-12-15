@@ -3,8 +3,9 @@ use crate::application::{
     field::{Field, specified},
     moment::Moment,
     projects::ProjectFailure,
-    tasks::{BulkEditTasks, BulkLabelEdit, CreateTask},
+    tasks::{BulkEditTarget, BulkEditTasks, CreateTask},
 };
+use crate::presentation::task_changes::resolve_bulk_labels;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -62,31 +63,15 @@ pub(super) struct BulkEdit {
 
 impl BulkEdit {
     pub(super) fn into_command(self) -> Result<BulkEditTasks, ProjectFailure> {
-        let labels = resolve_labels(self.label_ids, self.add_label_ids, self.remove_label_ids)?;
+        let labels =
+            resolve_bulk_labels(self.label_ids, self.add_label_ids, self.remove_label_ids)?;
         Ok(BulkEditTasks {
-            task_ids: self.task_ids,
+            target: BulkEditTarget::Ids(self.task_ids),
             column_id: self.column_id,
             priority: self.priority,
             assignee_id: self.assignee_id,
             due_at: self.due_at,
             labels,
         })
-    }
-}
-
-fn resolve_labels(
-    replace: Field<Vec<Uuid>>,
-    add: Vec<Uuid>,
-    remove: Vec<Uuid>,
-) -> Result<BulkLabelEdit, ProjectFailure> {
-    let has_delta = !add.is_empty() || !remove.is_empty();
-    match (replace, has_delta) {
-        (Field::Set(_), true) => Err(ProjectFailure::InvalidBulkEdit(
-            "label_ids",
-            "Use either label_ids or add/remove_label_ids in one bulk edit.",
-        )),
-        (Field::Set(ids), false) => Ok(BulkLabelEdit::Replace(ids)),
-        (Field::Keep, true) => Ok(BulkLabelEdit::Modify { add, remove }),
-        (Field::Keep, false) => Ok(BulkLabelEdit::Keep),
     }
 }

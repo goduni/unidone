@@ -1,5 +1,5 @@
 use crate::Completion;
-use crate::application::projects::EditColumn;
+use crate::application::projects::{ColumnSpec, EditColumn};
 use crate::presentation::problem::Problem;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -21,9 +21,19 @@ pub(in super::super) struct ManageBoard {
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub(in super::super) enum BoardCommand {
-    Create { name: String },
-    Update { board_id: Uuid, changes: Name },
-    Delete { board_id: Uuid },
+    Create {
+        name: String,
+        /// Optional initial columns to create on the new board.
+        #[serde(default)]
+        columns: Vec<ColumnSpec>,
+    },
+    Update {
+        board_id: Uuid,
+        changes: Name,
+    },
+    Delete {
+        board_id: Uuid,
+    },
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -46,12 +56,35 @@ pub(in super::super) enum ColumnCommand {
         #[serde(default)]
         is_complete: bool,
     },
+    /// Atomically add up to 20 columns, skipping any whose name already exists on the board.
+    BatchCreate {
+        columns: Vec<ColumnSpec>,
+    },
     Update {
         column_id: Uuid,
         changes: ColumnChanges,
     },
     Delete {
         column_id: Uuid,
+    },
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(in super::super) struct ManageColumnTemplate {
+    pub space_id: Uuid,
+    #[serde(flatten)]
+    pub command: TemplateCommand,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub(in super::super) enum TemplateCommand {
+    Create {
+        name: String,
+        columns: Vec<ColumnSpec>,
+    },
+    Delete {
+        template_id: Uuid,
     },
 }
 #[derive(Deserialize, JsonSchema)]

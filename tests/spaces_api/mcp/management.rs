@@ -1,14 +1,6 @@
-use super::Agent;
+use super::{Agent, with};
 use crate::attachments::put;
 use serde_json::{Value, json};
-
-fn with(scope: &Value, mut fields: Value) -> Value {
-    fields
-        .as_object_mut()
-        .expect("fields")
-        .extend(scope.as_object().expect("scope").clone());
-    fields
-}
 
 #[tokio::test]
 #[ignore = "requires migrated PostgreSQL and a dedicated S3 bucket"]
@@ -26,7 +18,7 @@ async fn manage_tracker_through_mcp() {
 }
 
 async fn invoke(actor: &Agent, method: &str, scope: &Value, input: Value) -> Value {
-    actor.success(method, with(scope, input)).await
+    actor.invoke(method, scope, input).await
 }
 
 async fn prepare_space(owner: &Agent) -> Value {

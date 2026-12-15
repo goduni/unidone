@@ -69,7 +69,8 @@ async fn handle(State(endpoint): State<Endpoint>, request: Request) -> Response 
         }
         Err(error) => return error.into_response(),
     };
-    let tracker = Tracker::new(endpoint.stores, actor.user, actor.access);
+    let auth = endpoint.oauth.auth();
+    let tracker = Tracker::new(endpoint.stores, auth, actor.user, actor.access);
     let service = StreamableHttpService::new(
         move || Ok(tracker.clone()),
         Arc::new(NeverSessionManager::default()),

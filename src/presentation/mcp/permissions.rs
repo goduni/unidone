@@ -134,6 +134,7 @@ impl TryFrom<ProjectFailure> for Denial {
 
 const TASK_WRITES: &[&str] = &[
     "delete_task",
+    "bulk_edit_tasks",
     "manage_task_comment",
     "begin_attachment_upload",
     "complete_attachment_upload",

@@ -1,16 +1,21 @@
 use super::super::{
     input::{
-        ProjectLookup,
-        boards::{BoardCommand, ColumnCommand, Location, ManageBoard, ManageColumn},
+        ProjectLookup, Space,
+        boards::{
+            BoardCommand, ColumnCommand, Location, ManageBoard, ManageColumn, ManageColumnTemplate,
+            TemplateCommand,
+        },
     },
-    output::{BoardId, BoardList, BoardRow, ColumnList, ColumnRow, CreatedColumn},
+    output::{BoardId, BoardList, BoardRow, ColumnList, ColumnRow, ManagedColumn, TemplateId},
     permissions::{Denial, Permissions},
 };
 use super::{Tracker, extended_protection};
 use crate::presentation::problem::Problem;
 use crate::{
     BoardColumn, Completion,
-    application::projects::{BoardChange, ProjectAccess},
+    application::projects::{
+        BoardChange, BoardStore, CreateColumnTemplate, ProjectAccess, SpaceColumnTemplates,
+    },
 };
 use rmcp::{Json, handler::server::wrapper::Parameters, tool, tool_router};
 use std::collections::HashSet;
@@ -85,7 +90,7 @@ impl Tracker {
     }
     #[tool(
         meta = extended_protection(),
-        description = "Create, rename or delete an empty board in a project.",
+        description = "Create, rename or delete an empty board in a project. Optionally supply initial columns when creating.",
         annotations(destructive_hint = true)
     )]
     async fn manage_board(
@@ -95,8 +100,8 @@ impl Tracker {
         let access = self.project(input.space_id, &input.project_key).await?;
         let store = &self.stores.boards;
         let board_id = match input.command {
-            BoardCommand::Create { name } => {
-                store.create_board(access, name, Vec::new()).await?.id()
+            BoardCommand::Create { name, columns } => {
+                store.create_board(access, name, columns).await?.id()
             }
             BoardCommand::Update { board_id, changes } => {
                 store
@@ -113,31 +118,90 @@ impl Tracker {
     }
     #[tool(
         meta = extended_protection(),
-        description = "Create, update or delete a column. Set optional is_complete when creating, or update name, is_complete or zero-based position together. Move tasks out before deleting.",
+        description = "Create, batch_create, update or delete board columns. batch_create atomically appends up to 20 columns and skips existing names. Move tasks out before deleting.",
         annotations(destructive_hint = true)
     )]
     async fn manage_board_column(
         &self,
         Parameters(input): Parameters<ManageColumn>,
-    ) -> Result<Json<CreatedColumn>, Problem> {
+    ) -> Result<Json<ManagedColumn>, Problem> {
         let access = self.project(input.space_id, &input.project_key).await?;
-        let board = input.board_id;
-        let store = &self.stores.boards;
-        let (column_id, change) = match input.command {
-            ColumnCommand::Create { name, is_complete } => {
-                BoardChange::new_column(name, Completion::from(is_complete))
-            }
-            ColumnCommand::Update { column_id, changes } => {
-                store
-                    .edit_column(access, board, changes.edit(column_id)?)
-                    .await?;
-                return Ok(Json(CreatedColumn { column_id }));
-            }
-            ColumnCommand::Delete { column_id } => (column_id, BoardChange::Remove(column_id)),
-        };
-        store.change_board(access, board, change).await?;
-        Ok(Json(CreatedColumn { column_id }))
+        let outcome = apply_column_command(
+            self.stores.boards.as_ref(),
+            access,
+            input.board_id,
+            input.command,
+        )
+        .await?;
+        Ok(Json(outcome))
     }
+    #[tool(
+        meta = extended_protection(),
+        description = "List saved column templates and existing visible board layouts in a space.",
+        annotations(read_only_hint = true)
+    )]
+    async fn list_column_templates(
+        &self,
+        Parameters(input): Parameters<Space>,
+    ) -> Result<Json<SpaceColumnTemplates>, Problem> {
+        self.stores
+            .boards
+            .column_templates(self.scope(input.space_id))
+            .await
+            .map(Json)
+            .map_err(Problem::from)
+    }
+    #[tool(
+        meta = extended_protection(),
+        description = "Save or delete a reusable column template in a space.",
+        annotations(destructive_hint = true)
+    )]
+    async fn manage_column_template(
+        &self,
+        Parameters(input): Parameters<ManageColumnTemplate>,
+    ) -> Result<Json<TemplateId>, Problem> {
+        let scope = self.scope(input.space_id);
+        let store = &self.stores.boards;
+        let template_id = match input.command {
+            TemplateCommand::Create { name, columns } => {
+                store
+                    .create_column_template(scope, CreateColumnTemplate { name, columns })
+                    .await?
+                    .id
+            }
+            TemplateCommand::Delete { template_id } => {
+                store.delete_column_template(scope, template_id).await?;
+                template_id
+            }
+        };
+        Ok(Json(TemplateId { template_id }))
+    }
+}
+
+async fn apply_column_command(
+    store: &dyn BoardStore,
+    access: ProjectAccess,
+    board: Uuid,
+    command: ColumnCommand,
+) -> Result<ManagedColumn, Problem> {
+    let (column_id, change) = match command {
+        ColumnCommand::Create { name, is_complete } => {
+            BoardChange::new_column(name, Completion::from(is_complete))
+        }
+        ColumnCommand::BatchCreate { columns } => {
+            let outcome = store.apply_columns(access, board, columns).await?;
+            return Ok(ManagedColumn::batch(outcome));
+        }
+        ColumnCommand::Update { column_id, changes } => {
+            store
+                .edit_column(access, board, changes.edit(column_id)?)
+                .await?;
+            return Ok(ManagedColumn::single(column_id));
+        }
+        ColumnCommand::Delete { column_id } => (column_id, BoardChange::Remove(column_id)),
+    };
+    store.change_board(access, board, change).await?;
+    Ok(ManagedColumn::single(column_id))
 }
 fn column_row(
     column: &BoardColumn,

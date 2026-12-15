@@ -1,3 +1,5 @@
+#[path = "mcp/extensions.rs"]
+mod extensions;
 #[path = "mcp/management.rs"]
 mod management;
 use super::{
@@ -41,6 +43,17 @@ impl Agent {
         assert_ne!(reply["isError"], true, "tool failed: {reply}");
         reply["structuredContent"].clone()
     }
+    async fn invoke(&self, method: &str, scope: &Value, fields: Value) -> Value {
+        self.success(method, with(scope, fields)).await
+    }
+}
+
+fn with(scope: &Value, mut fields: Value) -> Value {
+    fields
+        .as_object_mut()
+        .expect("fields")
+        .extend(scope.as_object().expect("scope").clone());
+    fields
 }
 
 #[tokio::test]
@@ -157,6 +170,21 @@ async fn verify_initialize(agent: &Agent) {
     );
 }
 
+const EXPECTED_TOOLS: &[&str] = &[
+    "whoami",
+    "list_deadlines",
+    "search_space_tasks",
+    "get_project_context",
+    "update_task",
+    "bulk_edit_tasks",
+    "list_task_activity",
+    "list_members",
+    "list_project_labels",
+    "manage_project_label",
+    "list_column_templates",
+    "manage_column_template",
+];
+
 async fn verify_tools(agent: &Agent) {
     let listed = json_response(
         rpc(&agent.client, &agent.token, "tools/list", json!({})).await,
@@ -164,18 +192,14 @@ async fn verify_tools(agent: &Agent) {
     )
     .await;
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    assert_eq!(tools.len(), 28);
+    assert_eq!(tools.len(), 36);
     let names: Vec<_> = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("tool name"))
         .collect();
-    assert!(
-        names.contains(&"update_task")
-            && names.contains(&"list_members")
-            && names.contains(&"list_project_labels")
-            && names.contains(&"manage_project_label"),
-        "editing, member, and label tools"
-    );
+    for expected in EXPECTED_TOOLS {
+        assert!(names.contains(expected), "missing tool {expected}");
+    }
 }
 
 async fn mark_done(client: &Client, columns: &str, done: &Value) {
@@ -305,6 +329,7 @@ fn check_task_permissions(context: &Value, permission: &Value) {
         "create_task",
         "update_task",
         "delete_task",
+        "bulk_edit_tasks",
         "begin_attachment_upload",
         "complete_attachment_upload",
         "delete_attachment",

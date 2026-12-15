@@ -94,7 +94,8 @@ const SEARCH_SQL: &str = task_query!(
       AND ($7::uuid IS NULL OR t.parent_id = $7)
       AND ($8::text IS NULL OR t.priority = $8)
       AND ($9::uuid IS NULL OR EXISTS(SELECT FROM task_labels tl WHERE tl.task_id = t.id AND tl.label_id = $9))
-      ORDER BY t.number LIMIT $10"
+      AND ($10::uuid IS NULL OR t.board_id = $10)
+      ORDER BY t.number LIMIT $11"
 );
 
 pub(super) async fn search<'exec>(
@@ -113,6 +114,7 @@ pub(super) async fn search<'exec>(
         .bind(filter.parent_id)
         .bind(filter.priority.map(TaskPriority::as_str))
         .bind(filter.label_id)
+        .bind(filter.board_id)
         .bind(i64::from(SEARCH_PAGE_SIZE.saturating_add(1)))
         .fetch_all(executor)
         .await

@@ -1,7 +1,8 @@
 use crate::TaskPriority;
 use crate::application::field::{Field, specified};
 use crate::application::moment::Moment;
-use crate::application::tasks::{ColumnMove, EditTask};
+use crate::application::projects::ProjectFailure;
+use crate::application::tasks::{BulkLabelEdit, ColumnMove, EditTask};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -47,5 +48,22 @@ impl TaskChanges {
             priority: self.priority,
             label_ids: self.label_ids,
         }
+    }
+}
+
+pub(super) fn resolve_bulk_labels(
+    replace: Field<Vec<Uuid>>,
+    add: Vec<Uuid>,
+    remove: Vec<Uuid>,
+) -> Result<BulkLabelEdit, ProjectFailure> {
+    let has_delta = !add.is_empty() || !remove.is_empty();
+    match (replace, has_delta) {
+        (Field::Set(_), true) => Err(ProjectFailure::InvalidBulkEdit(
+            "label_ids",
+            "Use either label_ids or add/remove_label_ids in one bulk edit.",
+        )),
+        (Field::Set(ids), false) => Ok(BulkLabelEdit::Replace(ids)),
+        (Field::Keep, true) => Ok(BulkLabelEdit::Modify { add, remove }),
+        (Field::Keep, false) => Ok(BulkLabelEdit::Keep),
     }
 }

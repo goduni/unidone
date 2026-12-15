@@ -4,7 +4,9 @@ pub(super) mod files;
 pub(super) mod members;
 pub(super) mod projects;
 pub(super) mod spaces;
+pub(super) mod tasks;
 use crate::application::moment::Moment;
+use crate::application::tasks::DeadlineScope;
 use crate::presentation::task_changes::TaskChanges;
 use crate::{LabelColor, TaskPriority};
 use schemars::JsonSchema;
@@ -72,6 +74,27 @@ pub(super) struct Update {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Deadlines {
+    /// "mine" (default) returns tasks assigned to you or unassigned in solo projects; "all" returns all open tasks with due dates across visible projects.
+    #[serde(default)]
+    pub scope: DeadlineScope,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SpaceSearch {
+    pub space_id: Uuid,
+    /// Optional case-insensitive substring matching title, description or task key (for example WEB-42).
+    pub query: Option<String>,
+    /// Optional project key to narrow search to one project.
+    pub project_key: Option<String>,
+    /// Maximum hits to return (1-50, default 20).
+    pub limit: Option<u16>,
+    pub offset: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Search {
     pub space_id: Uuid,
     pub project_key: String,
@@ -79,6 +102,7 @@ pub(super) struct Search {
     pub query: Option<String>,
     pub assignee_id: Option<Uuid>,
     pub is_complete: Option<bool>,
+    pub board_id: Option<Uuid>,
     pub column_id: Option<Uuid>,
     pub parent_task_key: Option<String>,
     pub priority: Option<TaskPriority>,
