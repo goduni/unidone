@@ -3,11 +3,12 @@ use super::{
     error::AuthError,
 };
 use crate::UserProfile;
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, JsonSchema)]
 pub(crate) struct ServiceAccount {
     pub id: Uuid,
     pub name: String,
@@ -17,6 +18,7 @@ pub(crate) struct ServiceAccount {
     pub active_tokens: i64,
     pub active_oauth: i64,
     #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
     pub created_at: OffsetDateTime,
 }
 
@@ -28,15 +30,17 @@ pub(crate) enum LoginAvailability {
     Invalid,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, JsonSchema)]
 pub(crate) struct IssuedServiceAccount {
     #[serde(flatten)]
     pub account: ServiceAccount,
     pub token: IssuedToken,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum BotTokenMode {
+    #[default]
     Add,
     Rotate,
 }

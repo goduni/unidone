@@ -18,8 +18,8 @@ mod ports;
 
 use account::validate_token_name;
 pub(crate) use account::{
-    AccountRole, AccountSummary, ActorProfile, IssuedToken, PasswordResetPreview, PersonalToken,
-    TokenActor,
+    AccountFlags, AccountKind, AccountRole, AccountSummary, ActorProfile, IssuedToken,
+    PasswordResetPreview, PersonalToken, TokenActor,
 };
 use bots::validate_bot_name;
 pub(crate) use bots::{

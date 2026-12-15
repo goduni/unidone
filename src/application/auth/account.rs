@@ -2,7 +2,7 @@ use super::error::AuthError;
 use crate::{User, domain::locale::Locale};
 use uuid::Uuid;
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, schemars::JsonSchema)]
 pub(crate) struct IssuedToken {
     pub id: Uuid,
     pub name: String,
@@ -56,21 +56,40 @@ pub(crate) struct ActorProfile {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum AccountKind {
+    Bot,
+    Standard,
+    Admin,
+}
+
+impl AccountKind {
+    pub(crate) const fn from_flags(flags: AccountFlags) -> Self {
+        if flags.is_bot {
+            Self::Bot
+        } else if flags.is_admin {
+            Self::Admin
+        } else {
+            Self::Standard
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AccountFlags {
+    pub is_bot: bool,
+    pub is_admin: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct TokenActor {
     pub user: Uuid,
-    pub role: AccountRole,
+    pub kind: AccountKind,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum AccountRole {
     Standard,
     Admin,
-}
-
-impl From<bool> for AccountRole {
-    fn from(admin: bool) -> Self {
-        if admin { Self::Admin } else { Self::Standard }
-    }
 }
 
 impl AccountSummary {

@@ -12,22 +12,30 @@ impl ServerHandler for Tracker {}
 
 fn catalog(access: McpAccess) -> &'static ToolRouter<Tracker> {
     static TASKS: LazyLock<ToolRouter<Tracker>> = LazyLock::new(Tracker::tool_router);
-    static MANAGEMENT: LazyLock<ToolRouter<Tracker>> = LazyLock::new(management_catalog);
+    static BOT_MANAGEMENT: LazyLock<ToolRouter<Tracker>> = LazyLock::new(base_management_catalog);
+    static MANAGEMENT: LazyLock<ToolRouter<Tracker>> = LazyLock::new(human_management_catalog);
     static ADMIN: LazyLock<ToolRouter<Tracker>> = LazyLock::new(admin_catalog);
     match access {
         McpAccess::Tasks => &TASKS,
+        McpAccess::BotManagement => &BOT_MANAGEMENT,
         McpAccess::Management => &MANAGEMENT,
         McpAccess::Admin => &ADMIN,
     }
 }
 
+fn human_management_catalog() -> ToolRouter<Tracker> {
+    let mut tools = base_management_catalog();
+    tools.merge(Tracker::bots_router());
+    tools
+}
+
 fn admin_catalog() -> ToolRouter<Tracker> {
-    let mut tools = management_catalog();
+    let mut tools = human_management_catalog();
     tools.merge(Tracker::admin_router());
     tools
 }
 
-fn management_catalog() -> ToolRouter<Tracker> {
+fn base_management_catalog() -> ToolRouter<Tracker> {
     let mut tools = Tracker::tool_router();
     for name in [
         "list_spaces",

@@ -1,4 +1,4 @@
-use crate::application::auth::{AccountRole, AuthError, TokenActor};
+use crate::application::auth::{AccountFlags, AccountKind, AuthError, TokenActor};
 use sha2::{Digest as _, Sha256};
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
@@ -32,19 +32,19 @@ fn generate_token() -> Result<String, AuthError> {
 const INSERT_TOKEN: &str = "INSERT INTO api_tokens(user_id, token_hash, name)
     SELECT id,$2,$3 FROM users WHERE id=$1 AND is_active RETURNING id";
 
-type TokenRow = (Uuid, bool);
+type TokenRow = (Uuid, bool, bool);
 
 pub(super) async fn actor(pool: &PgPool, token: &str) -> Result<Option<TokenActor>, AuthError> {
     let row: Option<TokenRow> = sqlx::query_as(
-        "SELECT u.id, (u.is_admin AND NOT u.is_bot) FROM api_tokens t JOIN users u ON u.id=t.user_id
+        "SELECT u.id, u.is_bot, u.is_admin FROM api_tokens t JOIN users u ON u.id=t.user_id
         WHERE t.token_hash=$1 AND u.is_active",
     )
     .bind(Sha256::digest(token.as_bytes()).as_slice())
     .fetch_optional(pool)
     .await
     .map_err(AuthError::internal("authenticate API token"))?;
-    Ok(row.map(|(user, admin)| TokenActor {
+    Ok(row.map(|(user, is_bot, is_admin)| TokenActor {
         user,
-        role: AccountRole::from(admin),
+        kind: AccountKind::from_flags(AccountFlags { is_bot, is_admin }),
     }))
 }

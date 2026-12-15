@@ -95,7 +95,7 @@ impl OAuth {
         } else {
             self.auth.token_actor(token).await.map(|actor| McpActor {
                 user: actor.user,
-                access: McpAccess::for_management(actor.role),
+                access: McpAccess::for_management(actor.kind),
             })
         }
     }

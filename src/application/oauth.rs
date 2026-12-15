@@ -3,32 +3,34 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use super::auth::{AccountRole, AuthError};
+use super::auth::{AccountKind, AuthError};
 
 pub(crate) const MANAGE: &str = "mcp.manage";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum McpAccess {
     Tasks,
+    BotManagement,
     Management,
     Admin,
 }
 impl McpAccess {
-    pub(crate) fn from_scope(scope: &str, role: AccountRole) -> Self {
+    pub(crate) fn from_scope(scope: &str, kind: AccountKind) -> Self {
         if scope
             .split_ascii_whitespace()
             .any(|requested| requested == MANAGE)
         {
-            Self::for_management(role)
+            Self::for_management(kind)
         } else {
             Self::Tasks
         }
     }
 
-    pub(crate) const fn for_management(role: AccountRole) -> Self {
-        match role {
-            AccountRole::Admin => Self::Admin,
-            AccountRole::Standard => Self::Management,
+    pub(crate) const fn for_management(kind: AccountKind) -> Self {
+        match kind {
+            AccountKind::Bot => Self::BotManagement,
+            AccountKind::Standard => Self::Management,
+            AccountKind::Admin => Self::Admin,
         }
     }
 

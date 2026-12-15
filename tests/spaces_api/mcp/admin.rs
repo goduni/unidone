@@ -57,7 +57,7 @@ async fn list_tool_names(agent: &Agent) -> Vec<String> {
 
 async fn assert_non_admin_cannot_see_admin_tools(member: &Agent) {
     let names = list_tool_names(member).await;
-    assert_eq!(names.len(), 36);
+    assert_eq!(names.len(), 38);
     assert!(!names.iter().any(|name| name.starts_with("admin_")));
     let profile = member.success("whoami", json!({})).await;
     assert_eq!(profile["is_admin"], false);
@@ -72,7 +72,7 @@ async fn assert_non_admin_cannot_see_admin_tools(member: &Agent) {
 
 async fn assert_admin_discovery(admin: &Agent) {
     let names = list_tool_names(admin).await;
-    assert_eq!(names.len(), 41);
+    assert_eq!(names.len(), 43);
     for tool in ADMIN_TOOLS {
         assert!(names.iter().any(|name| name == tool), "missing {tool}");
     }

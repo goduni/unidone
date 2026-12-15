@@ -1,5 +1,6 @@
 pub(super) mod admin;
 pub(super) mod boards;
+pub(super) mod bots;
 pub(super) mod comments;
 pub(super) mod files;
 pub(super) mod members;

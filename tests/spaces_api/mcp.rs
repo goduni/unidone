@@ -185,6 +185,8 @@ const EXPECTED_TOOLS: &[&str] = &[
     "manage_project_label",
     "list_column_templates",
     "manage_column_template",
+    "list_service_accounts",
+    "manage_service_account",
 ];
 
 async fn verify_tools(agent: &Agent) {
@@ -194,7 +196,7 @@ async fn verify_tools(agent: &Agent) {
     )
     .await;
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    let expected_len = if agent.client.is_admin() { 41 } else { 36 };
+    let expected_len = if agent.client.is_admin() { 43 } else { 38 };
     assert_eq!(tools.len(), expected_len);
     let names: Vec<_> = tools
         .iter()

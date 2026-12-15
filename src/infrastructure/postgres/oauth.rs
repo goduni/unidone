@@ -1,5 +1,5 @@
 use crate::application::{
-    auth::{AccountRole, AuthError},
+    auth::{AccountFlags, AccountKind, AuthError},
     oauth::{Consent, Exchange, McpAccess, McpActor, Redemption, Tokens, digest, secret},
 };
 use serde::Serialize;
@@ -106,8 +106,9 @@ impl PgOAuth {
         Ok(tokens)
     }
     pub(crate) async fn actor(&self, token: &str, resource: &str) -> Result<McpActor, AuthError> {
-        let (user, scope, admin): (Uuid, String, bool) = sqlx::query_as(
-            "SELECT u.id, g.scope, (u.is_admin AND NOT u.is_bot)
+        type ActorRow = (Uuid, String, bool, bool);
+        let (user, scope, is_bot, is_admin): ActorRow = sqlx::query_as(
+            "SELECT u.id, g.scope, u.is_bot, u.is_admin
             FROM oauth_grants g JOIN users u ON g.user_id=u.id
             WHERE access_hash=$1 AND resource=$2 AND access_expires_at>now() AND u.is_active",
         )
@@ -117,9 +118,10 @@ impl PgOAuth {
         .await
         .map_err(AuthError::internal("authenticate MCP access token"))?
         .ok_or(AuthError::Unauthorized)?;
+        let kind = AccountKind::from_flags(AccountFlags { is_bot, is_admin });
         Ok(McpActor {
             user,
-            access: McpAccess::from_scope(&scope, AccountRole::from(admin)),
+            access: McpAccess::from_scope(&scope, kind),
         })
     }
 

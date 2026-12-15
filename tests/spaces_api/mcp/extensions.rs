@@ -57,16 +57,49 @@ async fn verify_whoami(agent: &Agent) {
 
 async fn verify_bot_whoami(agent: &Agent) {
     let login = format!("mcp-bot-{}", Uuid::new_v4().simple());
-    let draft = json!({"name": "Helper Bot", "login": login});
-    let resp = agent.client.request("POST", "/api/auth/bots", draft).await;
-    let issued = json_response(resp, 201).await;
-    let token = issued["token"]["token"].as_str().expect("bot token");
-    let req = json!({"name": "whoami", "arguments": {}});
-    let reply = json_response(rpc(&agent.client, token, "tools/call", req).await, 200).await;
+    let create = json!({"operation": "create", "name": "Helper Bot", "login": login});
+    let created = agent.success("manage_service_account", create).await;
+    let bot_id = created["created"]["id"].clone();
+    let token = created["created"]["token"]["token"]
+        .as_str()
+        .expect("bot token");
+    assert_bot_mcp_surface(agent, token, &bot_id).await;
+    assert_bot_lifecycle(agent, &bot_id).await;
+}
+
+async fn assert_bot_mcp_surface(agent: &Agent, token: &str, bot_id: &Value) {
+    let list_res = rpc(&agent.client, token, "tools/list", json!({})).await;
+    let listed = json_response(list_res, 200).await;
+    let tools = listed["result"]["tools"].as_array().expect("bot tools");
+    assert_eq!(tools.len(), 36);
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "list_service_accounts")
+    );
+    let whoami = json!({"name": "whoami", "arguments": {}});
+    let reply = json_response(rpc(&agent.client, token, "tools/call", whoami).await, 200).await;
     let profile = &reply["result"]["structuredContent"];
-    assert_eq!(profile["user_id"], issued["id"]);
+    assert_eq!(profile["user_id"], *bot_id);
     assert_eq!(profile["name"], "Helper Bot");
     assert_eq!(profile["is_bot"], true);
+    assert_eq!(profile["is_admin"], false);
+}
+
+async fn assert_bot_lifecycle(agent: &Agent, bot_id: &Value) {
+    let listed = agent.success("list_service_accounts", json!({})).await;
+    let bots = listed["service_accounts"].as_array().expect("bots");
+    assert!(bots.iter().any(|row| row["id"] == *bot_id));
+    let rename = json!({"operation": "rename", "bot_id": bot_id, "name": "CI Bot"});
+    let renamed = agent.success("manage_service_account", rename).await;
+    assert_eq!(renamed["account"]["name"], "CI Bot");
+    let rotate =
+        json!({"operation": "issue_token", "bot_id": bot_id, "name": "ci", "mode": "rotate"});
+    let rotated = agent.success("manage_service_account", rotate).await;
+    assert!(rotated["token"]["token"].is_string());
+    let revoke = json!({"operation": "revoke", "bot_id": bot_id});
+    let revoked = agent.success("manage_service_account", revoke).await;
+    assert_eq!(revoked["revoked_bot_id"], *bot_id);
 }
 
 async fn setup_project_with_columns(agent: &Agent, scope: &Value) -> Value {

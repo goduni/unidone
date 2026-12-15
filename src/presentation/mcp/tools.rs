@@ -1,6 +1,7 @@
 use crate::presentation::problem::Problem;
 mod admin;
 mod boards;
+mod bots;
 mod catalog;
 mod comments;
 mod files;

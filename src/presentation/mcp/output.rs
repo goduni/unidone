@@ -4,6 +4,7 @@ use crate::application::admin::{
     RevokedSessions, RevokedTokens,
 };
 use crate::application::attachments::Attachment;
+use crate::application::auth::{IssuedServiceAccount, IssuedToken, ServiceAccount};
 use crate::application::comments::CommentReaction;
 use crate::application::moment::Moment;
 use crate::application::oauth::McpAccess;
@@ -505,6 +506,59 @@ impl AdminUserOutcome {
     pub(super) fn password_reset(reset: IssuedPasswordReset) -> Self {
         Self {
             password_reset: Some(reset),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct ServiceAccounts {
+    service_accounts: Vec<ServiceAccount>,
+}
+
+impl ServiceAccounts {
+    pub(super) const fn new(service_accounts: Vec<ServiceAccount>) -> Self {
+        Self { service_accounts }
+    }
+}
+
+#[derive(Default, Serialize, JsonSchema)]
+pub(super) struct ManagedServiceAccount {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created: Option<IssuedServiceAccount>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    account: Option<ServiceAccount>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<IssuedToken>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revoked_bot_id: Option<Uuid>,
+}
+
+impl ManagedServiceAccount {
+    pub(super) fn created(issued: IssuedServiceAccount) -> Self {
+        Self {
+            created: Some(issued),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn account(bot: ServiceAccount) -> Self {
+        Self {
+            account: Some(bot),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn token(issued: IssuedToken) -> Self {
+        Self {
+            token: Some(issued),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn revoked(bot_id: Uuid) -> Self {
+        Self {
+            revoked_bot_id: Some(bot_id),
             ..Self::default()
         }
     }
