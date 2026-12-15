@@ -167,18 +167,31 @@ impl ApiRuntime {
             self.shutdown.clone(),
         )
     }
+    fn admin_service(&self) -> Arc<PgAdmin> {
+        Arc::new(PgAdmin::new(
+            self.pool.clone(),
+            runtime_config(&self.settings, self.started_at),
+            Arc::clone(&self.attachments),
+        ))
+    }
+    fn auth_service(&self) -> Result<Auth, AuthError> {
+        authentication(
+            self.pool.clone(),
+            self.hub.clone(),
+            self.settings.mode,
+            self.shutdown.clone(),
+        )
+    }
     async fn into_router(self) -> ApiResult {
         let host = env::var("MCP_PUBLIC_HOST").ok();
-        let workspace = self.workspace_router(host.as_deref()).await?;
-        let auth = authentication(
-            self.pool.clone(),
-            self.hub,
-            self.settings.mode,
-            self.shutdown,
-        )?;
+        let admin = self.admin_service();
+        let workspace = self
+            .workspace_router(host.as_deref(), Arc::clone(&admin))
+            .await?;
+        let auth = self.auth_service()?;
         let health = http::health_routes(self.pool.clone());
         let oauth = OAuth::new(auth.clone(), PgOAuth::new(self.pool), host.as_deref())?;
-        let mcp = mcp::routes(oauth.clone(), self.stores, host);
+        let mcp = mcp::routes(oauth.clone(), self.stores, admin, host);
         let limiter = self.settings.limiter;
         Ok(http::router(auth, workspace, limiter.clone())
             .layer(axum::Extension(self.avatars))
@@ -186,7 +199,11 @@ impl ApiRuntime {
             .merge(mcp)
             .merge(oauth.routes(limiter)))
     }
-    async fn workspace_router(&self, host: Option<&str>) -> ServerResult<Router<Auth>> {
+    async fn workspace_router(
+        &self,
+        host: Option<&str>,
+        admin: Arc<PgAdmin>,
+    ) -> ServerResult<Router<Auth>> {
         let push = self.web_push(host).await?;
         let channels = self.notification_channels(host)?;
         let events = EventsState {
@@ -194,11 +211,6 @@ impl ApiRuntime {
             hub: self.hub.clone(),
             shutdown: self.shutdown.clone(),
         };
-        let admin = Arc::new(PgAdmin::new(
-            self.pool.clone(),
-            runtime_config(&self.settings, self.started_at),
-            Arc::clone(&self.attachments),
-        ));
         Ok(
             workspace_routes(self.stores.clone(), push, channels, events)
                 .merge(http::admin_routes(admin)),

@@ -11,7 +11,7 @@ use crate::{
             AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, AuthError,
             InsertAccount, InvitePreview, IssueBotToken, IssuedInvite, IssuedServiceAccount,
             LoginAvailability, PasswordResetPreview, PersonalToken, RegistrationInvite,
-            RegistrationMode, ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
+            RegistrationMode, ServiceAccount, TokenActor, ValidatedInvite, ValidatedServiceAccount,
         },
         events::LiveHub,
         shutdown::Shutdown,
@@ -279,7 +279,7 @@ impl Accounts for PgAccounts {
         Ok(())
     }
 
-    async fn token_actor(&self, token: &str) -> Result<Option<Uuid>, AuthError> {
+    async fn token_actor(&self, token: &str) -> Result<Option<TokenActor>, AuthError> {
         tokens::actor(&self.pool, token).await
     }
 
@@ -351,22 +351,24 @@ impl Accounts for PgAccounts {
     }
 
     async fn actor_profile(&self, user: Uuid) -> Result<Option<ActorProfile>, AuthError> {
-        let row: Option<(Uuid, String, String, String, bool)> = sqlx::query_as(
-            "SELECT id, name, login, locale, is_bot FROM users WHERE id = $1 AND is_active",
+        let row: Option<(Uuid, String, String, String, bool, bool)> = sqlx::query_as(
+            "SELECT id, name, login, locale, is_bot, (is_admin AND NOT is_bot)
+             FROM users WHERE id = $1 AND is_active",
         )
         .bind(user)
         .fetch_optional(&self.pool)
         .await
         .map_err(AuthError::internal("load actor profile"))?;
-        Ok(
-            row.map(|(user_id, name, login, locale, is_bot)| ActorProfile {
+        Ok(row.map(
+            |(user_id, name, login, locale, is_bot, is_admin)| ActorProfile {
                 user_id,
                 name,
                 login,
                 locale: Locale::from_db(&locale),
                 is_bot,
-            }),
-        )
+                is_admin,
+            },
+        ))
     }
 }
 

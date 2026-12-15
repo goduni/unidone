@@ -1,4 +1,5 @@
 use crate::application::auth::RegistrationMode;
+use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::error::Error;
@@ -55,7 +56,7 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.map_or_else(|| PatchField::Clear, PatchField::Set))
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum BannerTone {
     Info,
@@ -79,7 +80,7 @@ impl BannerTone {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, JsonSchema)]
 pub(crate) struct AnnouncementBanner {
     pub message: String,
     pub tone: BannerTone,
@@ -88,7 +89,7 @@ pub(crate) struct AnnouncementBanner {
     pub version: i64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BannerDraft {
     pub message: String,
@@ -102,7 +103,7 @@ const fn default_banner_tone() -> BannerTone {
     BannerTone::Info
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct UserStats {
     pub total: i64,
     pub active: i64,
@@ -111,7 +112,7 @@ pub(crate) struct UserStats {
     pub bots: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct WorkspaceStats {
     pub spaces: i64,
     pub projects: i64,
@@ -120,14 +121,14 @@ pub(crate) struct WorkspaceStats {
     pub completed_tasks: i64,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, sqlx::FromRow, JsonSchema)]
 pub(crate) struct DailyActivityPoint {
     pub date: String,
     pub signups: i64,
     pub tasks_created: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct ActivityStats {
     pub dau: i64,
     pub wau: i64,
@@ -135,7 +136,7 @@ pub(crate) struct ActivityStats {
     pub daily: Vec<DailyActivityPoint>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct SystemHealth {
     pub database_bytes: i64,
     pub uptime_seconds: i64,
@@ -146,12 +147,13 @@ pub(crate) struct SystemHealth {
     pub failed_deliveries: i64,
     pub last_channel_error: Option<String>,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[schemars(with = "Option<String>")]
     pub telegram_last_sync_at: Option<OffsetDateTime>,
     pub active_api_tokens: i64,
     pub active_oauth_grants: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct StorageConsumer {
     pub user_id: Uuid,
     pub name: String,
@@ -164,7 +166,7 @@ pub(crate) struct StorageConsumer {
     pub effective_quota_bytes: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct StorageStats {
     pub total_files: i64,
     pub total_bytes: i64,
@@ -180,7 +182,7 @@ pub(crate) struct StorageStats {
     pub top_users: Vec<StorageConsumer>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "JSON payload exposes independent runtime status flags"
@@ -199,7 +201,7 @@ pub(crate) struct RuntimeStatus {
     pub version: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct InstanceOverview {
     pub users: UserStats,
     pub workspace: WorkspaceStats,
@@ -209,7 +211,7 @@ pub(crate) struct InstanceOverview {
     pub runtime: RuntimeStatus,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum UserFilter {
     #[default]
@@ -220,7 +222,7 @@ pub(crate) enum UserFilter {
     Bots,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, sqlx::FromRow, JsonSchema)]
 pub(crate) struct UserFilterCounts {
     #[sqlx(rename = "total")]
     pub all: i64,
@@ -230,7 +232,7 @@ pub(crate) struct UserFilterCounts {
     pub bots: i64,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, sqlx::FromRow, JsonSchema)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "JSON row mirrors independent user account flags"
@@ -245,8 +247,10 @@ pub(crate) struct AdminUserRow {
     pub is_admin: bool,
     pub is_bot: bool,
     #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
+    #[schemars(with = "Option<String>")]
     pub last_seen_at: Option<OffsetDateTime>,
     pub active_sessions: i64,
     pub api_tokens_count: i64,
@@ -260,14 +264,14 @@ pub(crate) struct AdminUserRow {
     pub spaces_count: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct AdminUsersPage {
     pub users: Vec<AdminUserRow>,
     pub counts: UserFilterCounts,
     pub truncated: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum QuotaMode {
     Default,
@@ -275,14 +279,14 @@ pub(crate) enum QuotaMode {
     Custom,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserQuotaUpdate {
     pub mode: QuotaMode,
     pub bytes: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UserUpdate {
     #[serde(rename = "is_active")]
@@ -302,25 +306,26 @@ pub(crate) struct CreateAdminUser {
     pub is_admin: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct CreatedAdminUser {
     pub user: AdminUserRow,
     pub reset: IssuedPasswordReset,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct IssuedPasswordReset {
     pub token: String,
     #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
     pub expires_at: OffsetDateTime,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct RevokedSessions {
     pub revoked_sessions: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct RevokedTokens {
     #[serde(rename = "revoked_api_tokens")]
     pub api_tokens: u64,
@@ -328,26 +333,30 @@ pub(crate) struct RevokedTokens {
     pub oauth_grants: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct CleanupSweepReport {
     pub processed: u64,
     pub remaining: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AdminSettingsUpdate {
     #[serde(default, deserialize_with = "deserialize_patch")]
+    #[schemars(with = "Option<RegistrationMode>")]
     pub registration_mode: PatchField<RegistrationMode>,
     #[serde(default, deserialize_with = "deserialize_patch")]
+    #[schemars(with = "Option<i64>")]
     pub upload_limit_mib: PatchField<i64>,
     #[serde(default, deserialize_with = "deserialize_patch")]
+    #[schemars(with = "Option<i64>")]
     pub default_user_quota_bytes: PatchField<i64>,
     #[serde(default, deserialize_with = "deserialize_patch")]
+    #[schemars(with = "Option<BannerDraft>")]
     pub banner: PatchField<BannerDraft>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct AdminSettingsStatus {
     pub effective_registration_mode: RegistrationMode,
     pub env_registration_mode: RegistrationMode,
@@ -359,7 +368,7 @@ pub(crate) struct AdminSettingsStatus {
     pub banner: Option<AnnouncementBanner>,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, sqlx::FromRow, JsonSchema)]
 pub(crate) struct AuditLogEntry {
     pub id: Uuid,
     pub action: String,
@@ -372,6 +381,7 @@ pub(crate) struct AuditLogEntry {
     pub target_login: Option<String>,
     pub details: Value,
     #[serde(with = "time::serde::rfc3339")]
+    #[schemars(with = "String")]
     pub created_at: OffsetDateTime,
 }
 

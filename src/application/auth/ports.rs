@@ -1,8 +1,8 @@
 use super::{
     AcceptedInvite, AccountRole, AccountSummary, ActorProfile, InvitePreview, IssueBotToken,
     IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
-    RegistrationInvite, RegistrationMode, ServiceAccount, ValidatedInvite, ValidatedServiceAccount,
-    error::AuthError,
+    RegistrationInvite, RegistrationMode, ServiceAccount, TokenActor, ValidatedInvite,
+    ValidatedServiceAccount, error::AuthError,
 };
 use crate::{User, domain::locale::Locale};
 use async_trait::async_trait;
@@ -71,7 +71,7 @@ pub(crate) trait Accounts: Send + Sync {
     ) -> Result<(), AuthError>;
     async fn issue_token(&self, user: Uuid, name: &str) -> Result<(Uuid, String), AuthError>;
     async fn revoke_token(&self, user: Uuid, token: Uuid) -> Result<(), AuthError>;
-    async fn token_actor(&self, token: &str) -> Result<Option<Uuid>, AuthError>;
+    async fn token_actor(&self, token: &str) -> Result<Option<TokenActor>, AuthError>;
     async fn insert(
         &self,
         user: &User,

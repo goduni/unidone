@@ -6,6 +6,7 @@ mod tools;
 use super::oauth::OAuth;
 use crate::application::TrackerStores;
 use crate::application::auth::AuthError;
+use crate::infrastructure::postgres::admin::PgAdmin;
 use axum::{
     Router,
     extract::{DefaultBodyLimit, Request, State},
@@ -27,10 +28,16 @@ use tools::Tracker;
 struct Endpoint {
     oauth: OAuth,
     stores: TrackerStores,
+    admin: Arc<PgAdmin>,
     config: StreamableHttpServerConfig,
 }
 
-pub(crate) fn routes(oauth: OAuth, stores: TrackerStores, public_host: Option<String>) -> Router {
+pub(crate) fn routes(
+    oauth: OAuth,
+    stores: TrackerStores,
+    admin: Arc<PgAdmin>,
+    public_host: Option<String>,
+) -> Router {
     let mut config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
@@ -47,6 +54,7 @@ pub(crate) fn routes(oauth: OAuth, stores: TrackerStores, public_host: Option<St
         .with_state(Endpoint {
             oauth,
             stores,
+            admin,
             config,
         })
 }
@@ -70,7 +78,7 @@ async fn handle(State(endpoint): State<Endpoint>, request: Request) -> Response 
         Err(error) => return error.into_response(),
     };
     let auth = endpoint.oauth.auth();
-    let tracker = Tracker::new(endpoint.stores, auth, actor.user, actor.access);
+    let tracker = Tracker::new(endpoint.stores, auth, endpoint.admin, actor);
     let service = StreamableHttpService::new(
         move || Ok(tracker.clone()),
         Arc::new(NeverSessionManager::default()),

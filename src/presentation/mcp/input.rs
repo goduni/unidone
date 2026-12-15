@@ -1,3 +1,4 @@
+pub(super) mod admin;
 pub(super) mod boards;
 pub(super) mod comments;
 pub(super) mod files;

@@ -1,4 +1,5 @@
 use crate::presentation::problem::Problem;
+mod admin;
 mod boards;
 mod catalog;
 mod comments;
@@ -14,19 +15,22 @@ use crate::TaskError;
 use crate::application::{
     TrackerStores,
     auth::{ActorProfile, Auth},
-    oauth::{MANAGE, McpAccess, SCOPE},
+    oauth::{MANAGE, McpAccess, McpActor, SCOPE},
     projects::{ProjectAccess, ProjectFailure},
     spaces::SpaceAccess,
     tasks::{CreateTask, HitSearch, SEARCH_PAGE_SIZE, TaskKey, TaskSearch, TaskView},
 };
+use crate::infrastructure::postgres::admin::PgAdmin;
 use rmcp::{Json, handler::server::wrapper::Parameters, model::MetaObject, tool, tool_router};
 use serde_json::json;
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub(super) struct Tracker {
     stores: TrackerStores,
     auth: Auth,
+    admin: Arc<PgAdmin>,
     actor: Uuid,
     access_level: McpAccess,
 }
@@ -40,14 +44,15 @@ impl Tracker {
     pub(super) const fn new(
         stores: TrackerStores,
         auth: Auth,
-        actor: Uuid,
-        access_level: McpAccess,
+        admin: Arc<PgAdmin>,
+        actor: McpActor,
     ) -> Self {
         Self {
             stores,
             auth,
-            actor,
-            access_level,
+            admin,
+            actor: actor.user,
+            access_level: actor.access,
         }
     }
     const fn scope(&self, space: Uuid) -> SpaceAccess {
@@ -94,7 +99,7 @@ impl Tracker {
 
     #[tool(
         meta = protection(),
-        description = "Return the authenticated account's user_id, name, login, locale and whether it is a service account. Use user_id to filter or assign tasks to yourself.",
+        description = "Return the authenticated account's user_id, name, login, locale, whether it is a service account, and whether it is a server administrator. Use user_id to filter or assign tasks to yourself.",
         annotations(read_only_hint = true)
     )]
     async fn whoami(&self) -> Result<Json<ActorProfile>, Problem> {

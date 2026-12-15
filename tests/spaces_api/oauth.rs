@@ -427,6 +427,9 @@ async fn assert_base_oauth_blocks_management(user: &Client, bearer: &str, space_
         ("list_task_activity", activity),
         ("list_column_templates", list_tpl),
         ("manage_column_template", create_tpl),
+        ("admin_get_status", json!({})),
+        ("admin_update_settings", json!({})),
+        ("admin_cleanup_storage", json!({})),
     ] {
         let denied = call_oauth(user, bearer, name, args).await;
         assert!(denied["error"].is_object(), "{name} requires mcp.manage");

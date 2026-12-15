@@ -1,11 +1,12 @@
 use super::error::AuthError;
 use crate::{ProjectRole, SpaceRole};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, env, io};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RegistrationMode {
     #[default]

@@ -1,3 +1,5 @@
+#[path = "mcp/admin.rs"]
+mod admin;
 #[path = "mcp/extensions.rs"]
 mod extensions;
 #[path = "mcp/management.rs"]
@@ -192,7 +194,8 @@ async fn verify_tools(agent: &Agent) {
     )
     .await;
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    assert_eq!(tools.len(), 36);
+    let expected_len = if agent.client.is_admin() { 41 } else { 36 };
+    assert_eq!(tools.len(), expected_len);
     let names: Vec<_> = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("tool name"))

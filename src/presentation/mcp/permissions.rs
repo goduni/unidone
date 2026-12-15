@@ -42,7 +42,7 @@ impl Permissions {
             .transpose()?;
         let mut rights = Self(BTreeMap::new());
         rights.record(&["create_task", "update_task"], writer);
-        if access == McpAccess::Management {
+        if access.allows_management() {
             rights.management(project, writer);
         }
         Ok(rights)

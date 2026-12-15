@@ -1,4 +1,8 @@
 use super::permissions::{Denial, Permissions};
+use crate::application::admin::{
+    AdminUserRow, AuditLogEntry, CreatedAdminUser, InstanceOverview, IssuedPasswordReset,
+    RevokedSessions, RevokedTokens,
+};
 use crate::application::attachments::Attachment;
 use crate::application::comments::CommentReaction;
 use crate::application::moment::Moment;
@@ -440,6 +444,70 @@ fn project_key_from_task_key(task_key: &str) -> String {
         .split_once('-')
         .map_or(task_key, |(prefix, _)| prefix)
         .to_owned()
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct AdminStatus {
+    overview: InstanceOverview,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit: Option<Vec<AuditLogEntry>>,
+}
+
+impl AdminStatus {
+    pub(super) const fn new(overview: InstanceOverview, audit: Option<Vec<AuditLogEntry>>) -> Self {
+        Self { overview, audit }
+    }
+}
+
+#[derive(Default, Serialize, JsonSchema)]
+pub(super) struct AdminUserOutcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_user: Option<CreatedAdminUser>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<AdminUserRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revoked_sessions: Option<RevokedSessions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revoked_tokens: Option<RevokedTokens>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    password_reset: Option<IssuedPasswordReset>,
+}
+
+impl AdminUserOutcome {
+    pub(super) fn created_user(created: CreatedAdminUser) -> Self {
+        Self {
+            created_user: Some(created),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn user(row: AdminUserRow) -> Self {
+        Self {
+            user: Some(row),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn revoked_sessions(report: RevokedSessions) -> Self {
+        Self {
+            revoked_sessions: Some(report),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn revoked_tokens(report: RevokedTokens) -> Self {
+        Self {
+            revoked_tokens: Some(report),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn password_reset(reset: IssuedPasswordReset) -> Self {
+        Self {
+            password_reset: Some(reset),
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Serialize, JsonSchema)]

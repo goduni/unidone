@@ -49,8 +49,9 @@ async fn verify_whoami(agent: &Agent) {
     let profile = agent.success("whoami", json!({})).await;
     assert_eq!(profile["user_id"], json!(agent.client.id()));
     assert_eq!(profile["login"], json!(agent.client.login()));
-    assert_eq!(profile["name"], "Tester");
+    assert_eq!(profile["name"], "Space tester");
     assert_eq!(profile["is_bot"], false);
+    assert_eq!(profile["is_admin"], agent.client.is_admin());
     assert!(profile["locale"].is_string());
 }
 

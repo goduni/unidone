@@ -14,6 +14,7 @@ pub(super) struct Client {
     cookie: String,
     login: String,
     id: Uuid,
+    is_admin: bool,
 }
 
 pub(super) fn database_url() -> String {
@@ -27,6 +28,7 @@ impl Client {
             cookie: String::new(),
             login: Uuid::new_v4().to_string(),
             id: Uuid::nil(),
+            is_admin: false,
         }
     }
 
@@ -40,6 +42,7 @@ impl Client {
             .await;
         let account = json_response(created, 201).await;
         client.id = serde_json::from_value(account["id"].clone()).expect("registered user ID");
+        client.is_admin = account["is_admin"].as_bool().unwrap_or(false);
         let response = client.request("POST", "/api/auth/login", credentials).await;
         assert_eq!(response.status(), StatusCode::OK);
         client.cookie = session_cookie(&response);
@@ -97,6 +100,10 @@ impl Client {
 
     pub(super) const fn id(&self) -> Uuid {
         self.id
+    }
+
+    pub(super) const fn is_admin(&self) -> bool {
+        self.is_admin
     }
 
     pub(super) fn login(&self) -> &str {

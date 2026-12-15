@@ -93,9 +93,9 @@ impl OAuth {
         if token.starts_with("oa_") {
             self.store.actor(token, &self.resource).await
         } else {
-            self.auth.token_actor(token).await.map(|user| McpActor {
-                user,
-                access: McpAccess::Management,
+            self.auth.token_actor(token).await.map(|actor| McpActor {
+                user: actor.user,
+                access: McpAccess::for_management(actor.role),
             })
         }
     }

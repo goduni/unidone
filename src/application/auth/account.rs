@@ -52,12 +52,25 @@ pub(crate) struct ActorProfile {
     pub login: String,
     pub locale: Locale,
     pub is_bot: bool,
+    pub is_admin: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct TokenActor {
+    pub user: Uuid,
+    pub role: AccountRole,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum AccountRole {
     Standard,
     Admin,
+}
+
+impl From<bool> for AccountRole {
+    fn from(admin: bool) -> Self {
+        if admin { Self::Admin } else { Self::Standard }
+    }
 }
 
 impl AccountSummary {
