@@ -1,6 +1,6 @@
 use super::{
     rate_limit::{AuthRateLimiter, ClientIp},
-    session::{CurrentAccount, locale_from_headers, session_cookie, set_cookie},
+    session::{CurrentAccount, clear_cookie, locale_from_headers, session_cookie, set_cookie},
 };
 use crate::presentation::http::extract::{Input, Path};
 use crate::presentation::problem::Problem;
@@ -199,7 +199,7 @@ pub(super) async fn login(
         return Ok(limited);
     }
     let (user, token) = auth.login(&input.login, input.password).await?;
-    let cookie = set_cookie(&token);
+    let cookie = set_cookie(&token, auth.session_ttl());
     Ok(([(header::SET_COOKIE, cookie)], Json(Account::from(user))).into_response())
 }
 
@@ -223,7 +223,7 @@ pub(super) async fn logout(
     auth.logout(token, &endpoints).await?;
     Ok((
         StatusCode::NO_CONTENT,
-        [(header::SET_COOKIE, format!("{}; Max-Age=0", set_cookie("")))],
+        [(header::SET_COOKIE, clear_cookie())],
     ))
 }
 

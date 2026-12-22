@@ -50,6 +50,7 @@ pub(crate) fn router(auth: Auth, routes: Router<Auth>, limiter: AuthRateLimiter)
         .merge(auth_routes(limiter.clone()))
         .fallback(async || route_not_found())
         .method_not_allowed_fallback(async || method_not_allowed())
+        .layer(middleware::from_fn(session::attach_refreshed_cookie))
         .layer(middleware::from_fn_with_state(
             proxy_trust,
             csrf::verify_same_origin,

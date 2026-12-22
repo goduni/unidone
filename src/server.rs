@@ -2,7 +2,7 @@ use crate::{
     application::{
         TrackerStores,
         admin::RuntimeConfig,
-        auth::{Auth, AuthError, RegistrationMode},
+        auth::{Auth, AuthError, RegistrationMode, SessionTtl},
         avatars::SharedAvatars,
         events::LiveHub,
         shutdown::Shutdown,
@@ -62,10 +62,16 @@ struct UploadLimit {
     mib: i64,
 }
 
+#[derive(Clone, Copy)]
+struct AuthSettings {
+    mode: RegistrationMode,
+    session_ttl: SessionTtl,
+}
+
 struct ServerSettings {
     upload_limit: i64,
     upload_limit_mib: i64,
-    mode: RegistrationMode,
+    auth: AuthSettings,
     limiter: AuthRateLimiter,
 }
 
@@ -74,7 +80,10 @@ fn load_settings() -> io::Result<ServerSettings> {
     Ok(ServerSettings {
         upload_limit: limit.bytes,
         upload_limit_mib: limit.mib,
-        mode: RegistrationMode::from_env()?,
+        auth: AuthSettings {
+            mode: RegistrationMode::from_env()?,
+            session_ttl: SessionTtl::from_env()?,
+        },
         limiter: AuthRateLimiter::from_env()?,
     })
 }
@@ -178,7 +187,7 @@ impl ApiRuntime {
         authentication(
             self.pool.clone(),
             self.hub.clone(),
-            self.settings.mode,
+            self.settings.auth,
             self.shutdown.clone(),
         )
     }
@@ -235,7 +244,7 @@ fn build_attachments(
 
 fn runtime_config(settings: &ServerSettings, started_at: OffsetDateTime) -> RuntimeConfig {
     RuntimeConfig {
-        env_registration_mode: settings.mode,
+        env_registration_mode: settings.auth.mode,
         env_upload_limit_mib: settings.upload_limit_mib,
         telegram_configured: env::var("TELEGRAM_BOT_TOKEN")
             .is_ok_and(|token| !token.trim().is_empty()),
@@ -301,24 +310,28 @@ fn tracker_stores(
 ///
 /// Returns an error if connecting to the database or initializing password hashing fails.
 pub async fn auth_api(database_url: &str) -> Result<Router, Box<dyn Error + Send + Sync>> {
-    let mode = RegistrationMode::from_env()?;
+    let auth_settings = AuthSettings {
+        mode: RegistrationMode::from_env()?,
+        session_ttl: SessionTtl::from_env()?,
+    };
     let limiter = AuthRateLimiter::from_env()?;
     let pool = connect_pool(database_url).await?;
     let health = http::health_routes(pool.clone());
-    let auth = authentication(pool, LiveHub::new(), mode, Shutdown::never())?;
+    let auth = authentication(pool, LiveHub::new(), auth_settings, Shutdown::never())?;
     Ok(http::router(auth, Router::new(), limiter).merge(health))
 }
 
 fn authentication(
     pool: PgPool,
     events: LiveHub,
-    mode: RegistrationMode,
+    settings: AuthSettings,
     shutdown: Shutdown,
 ) -> Result<Auth, AuthError> {
     Ok(Auth::new(
         PgAccounts::new(pool, events, shutdown),
         ArgonPasswords::new()?,
-        mode,
+        settings.mode,
+        settings.session_ttl,
     ))
 }
 

@@ -51,10 +51,9 @@ mod tests {
     }
 
     async fn assert_unauthorized_session(api: &Router, cookie: &str) {
-        assert_eq!(
-            session(api, cookie).await.status(),
-            StatusCode::UNAUTHORIZED
-        );
+        let response = session(api, cookie).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().get(header::SET_COOKIE).is_none());
     }
 
     const PASSWORD: &str = "па роль!";
@@ -141,6 +140,28 @@ mod tests {
         assert_eq!(account.as_object().expect("account fields").len(), 6);
     }
 
+    fn expected_session_ttl_days() -> u64 {
+        env::var("SESSION_TTL_DAYS")
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+            .unwrap_or(30)
+    }
+
+    fn assert_session_cookie_flags(cookie: &str, expected_max_age: u64) {
+        let max_age = format!("Max-Age={expected_max_age}");
+        for flag in ["HttpOnly", "Secure", "Path=/", "SameSite=Lax", &max_age] {
+            assert!(
+                cookie.split("; ").any(|part| part == flag),
+                "missing {flag} in {cookie}"
+            );
+        }
+        let max_age_count = cookie
+            .split("; ")
+            .filter(|part| part.starts_with("Max-Age="))
+            .count();
+        assert_eq!(max_age_count, 1, "expected single Max-Age in {cookie}");
+    }
+
     async fn sign_in(api: &Router, login: &str, account: &Value) -> String {
         let credentials = json!({"login":login.to_uppercase(), "password":PASSWORD});
         let response = post(api, LOGIN, &credentials).await;
@@ -152,12 +173,7 @@ mod tests {
             .to_str()
             .expect("ASCII cookie")
             .to_owned();
-        for flag in ["HttpOnly", "Secure", "Path=/", "SameSite=Lax"] {
-            assert!(
-                cookie.split("; ").any(|part| part == flag),
-                "missing {flag}"
-            );
-        }
+        assert_session_cookie_flags(&cookie, expected_session_ttl_days().saturating_mul(86_400));
         assert_eq!(body(response).await, *account);
         cookie.split(';').next().expect("session token").to_owned()
     }
@@ -472,9 +488,29 @@ mod tests {
         assert_eq!(listed_keys(&user, &user.current).await, json!([]));
     }
 
+    async fn session_count(pool: &PgPool, login: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM sessions WHERE user_id=(SELECT id FROM users WHERE login=$1)",
+        )
+        .bind(login)
+        .fetch_one(pool)
+        .await
+        .expect("count remaining sessions")
+    }
+
+    fn assert_cleared_cookie(response: &Response) {
+        let cookie = response.headers()[header::SET_COOKIE]
+            .to_str()
+            .expect("ASCII cookie");
+        assert!(cookie.starts_with("__Host-unidone_session=; "));
+        assert_session_cookie_flags(cookie, 0);
+    }
+
     #[tokio::test]
     #[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
     async fn sign_out_revokes_only_the_current_session() {
+        let url = env::var("AUTH_TEST_DATABASE_URL").expect("dedicated database");
+        let pool = PgPool::connect(&url).await.expect("test DB");
         let user = devices().await;
         let ended = account_request(
             &user.api,
@@ -484,11 +520,80 @@ mod tests {
         )
         .await;
         assert_eq!(ended.status(), StatusCode::NO_CONTENT);
+        assert_cleared_cookie(&ended);
+        assert_eq!(session_count(&pool, &user.login).await, 1);
         assert_unauthorized_session(&user.api, &user.current).await;
         assert_eq!(
             session(&user.api, &user.other).await.status(),
             StatusCode::OK
         );
+    }
+
+    async fn session_expires_at(pool: &PgPool, login: &str) -> i64 {
+        sqlx::query_scalar(
+            "SELECT extract(epoch FROM expires_at)::bigint FROM sessions
+             WHERE user_id=(SELECT id FROM users WHERE login=$1)",
+        )
+        .bind(login)
+        .fetch_one(pool)
+        .await
+        .expect("session expiry")
+    }
+
+    async fn age_session_below_half_ttl(pool: &PgPool, login: &str, ttl_days: u64) {
+        let half_minus_hour = ttl_days.saturating_mul(43_200).saturating_sub(3_600);
+        let _ = sqlx::query(
+            "UPDATE sessions SET expires_at=now()+make_interval(secs=>$2)
+             WHERE user_id=(SELECT id FROM users WHERE login=$1)",
+        )
+        .bind(login)
+        .bind(f64::from(
+            u32::try_from(half_minus_hour).expect("seconds fit u32"),
+        ))
+        .execute(pool)
+        .await
+        .expect("age session below half TTL");
+    }
+
+    async fn assert_fresh_session_skips_refresh(
+        api: &Router,
+        pool: &PgPool,
+        login: &str,
+        cookie: &str,
+    ) {
+        let initial_expiry = session_expires_at(pool, login).await;
+        let fresh = session(api, cookie).await;
+        assert_eq!(fresh.status(), StatusCode::OK);
+        assert!(fresh.headers().get(header::SET_COOKIE).is_none());
+        assert_eq!(session_expires_at(pool, login).await, initial_expiry);
+    }
+
+    async fn assert_aged_session_refreshes(api: &Router, pool: &PgPool, login: &str, cookie: &str) {
+        let ttl_days = expected_session_ttl_days();
+        age_session_below_half_ttl(pool, login, ttl_days).await;
+        let aged_expiry = session_expires_at(pool, login).await;
+        let refreshed = session(api, cookie).await;
+        assert_eq!(refreshed.status(), StatusCode::OK);
+        let refreshed_cookie = refreshed.headers()[header::SET_COOKIE]
+            .to_str()
+            .expect("ASCII cookie");
+        assert_session_cookie_flags(refreshed_cookie, ttl_days.saturating_mul(86_400));
+        assert!(session_expires_at(pool, login).await > aged_expiry.saturating_add(3_600));
+        let after = session(api, cookie).await;
+        assert!(after.headers().get(header::SET_COOKIE).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+    async fn sliding_session_refresh_extends_expiry_past_half_ttl() {
+        let url = env::var("AUTH_TEST_DATABASE_URL").expect("dedicated database");
+        let api = unidone::auth_api(&url).await.expect("auth API");
+        let pool = PgPool::connect(&url).await.expect("test DB");
+        let login = Uuid::new_v4().to_string();
+        let account = register(&api, &login).await;
+        let cookie = sign_in(&api, &login, &account).await;
+        assert_fresh_session_skips_refresh(&api, &pool, &login, &cookie).await;
+        assert_aged_session_refreshes(&api, &pool, &login, &cookie).await;
     }
 
     #[tokio::test]

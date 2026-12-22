@@ -3,14 +3,23 @@ use sqlx::PgPool;
 use std::time::Duration;
 
 pub(super) const AUTHENTICATE: &str = "WITH valid AS (
-    SELECT u.id,u.name,u.login,u.avatar_url,u.locale,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id
+    SELECT s.id AS session_id,u.id,u.name,u.login,u.avatar_url,u.locale,u.is_admin
+    FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=$1 AND s.expires_at>statement_timestamp() AND u.is_active AND NOT u.is_bot
 ), activity AS (
     UPDATE users u SET last_seen_at=greatest(u.created_at,statement_timestamp()),
         updated_at=greatest(u.updated_at,u.created_at,statement_timestamp())
     FROM valid WHERE u.id=valid.id AND u.is_active AND
         (u.last_seen_at IS NULL OR u.last_seen_at <= statement_timestamp()-interval '5 minutes')
-) SELECT * FROM valid";
+), refreshed AS (
+    UPDATE sessions s SET expires_at=statement_timestamp()+make_interval(secs=>$2)
+    FROM valid WHERE s.id=valid.session_id
+        AND s.expires_at>statement_timestamp()
+        AND s.expires_at<statement_timestamp()+make_interval(secs=>$3)
+    RETURNING s.id
+) SELECT v.id,v.name,v.login,v.avatar_url,v.locale,v.is_admin,
+    EXISTS (SELECT 1 FROM refreshed) AS refreshed
+FROM valid v";
 
 pub(super) async fn cleanup(pool: PgPool, mut shutdown: Shutdown) {
     while !pool.is_closed() && !shutdown.is_triggered() {

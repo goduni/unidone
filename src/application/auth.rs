@@ -15,6 +15,7 @@ mod bots;
 mod error;
 mod invites;
 mod ports;
+mod session;
 
 use account::validate_token_name;
 pub(crate) use account::{
@@ -33,6 +34,7 @@ pub(crate) use invites::{
     ValidatedInvite, ValidatedInviteScope,
 };
 pub(crate) use ports::{Accounts, InsertAccount, Passwords};
+pub(crate) use session::{AuthenticatedSession, SessionRefresh, SessionTtl};
 
 use crate::{User, UserProfile, domain::locale::Locale};
 use std::{sync::Arc, time::SystemTime};
@@ -49,6 +51,7 @@ pub(crate) struct Auth {
     accounts: Arc<dyn Accounts>,
     passwords: Arc<dyn Passwords>,
     mode: RegistrationMode,
+    session_ttl: SessionTtl,
 }
 
 impl Auth {
@@ -56,12 +59,18 @@ impl Auth {
         accounts: impl Accounts + 'static,
         passwords: impl Passwords + 'static,
         mode: RegistrationMode,
+        session_ttl: SessionTtl,
     ) -> Self {
         Self {
             accounts: Arc::new(accounts),
             passwords: Arc::new(passwords),
             mode,
+            session_ttl,
         }
+    }
+
+    pub(crate) const fn session_ttl(&self) -> SessionTtl {
+        self.session_ttl
     }
 
     pub(crate) async fn registration_status(&self) -> Result<RegistrationStatus, AuthError> {
@@ -329,16 +338,16 @@ impl Auth {
         let user = candidate
             .filter(|account| valid && account.is_active())
             .ok_or(AuthError::Unauthorized)?;
-        self.accounts.start_session(&user).await
+        self.accounts.start_session(&user, self.session_ttl).await
     }
 
     pub(crate) async fn logout(&self, token: &str, endpoints: &[String]) -> Result<(), AuthError> {
         self.accounts.end_session(token, endpoints).await
     }
 
-    pub(crate) async fn session(&self, token: &str) -> Result<AccountSummary, AuthError> {
+    pub(crate) async fn session(&self, token: &str) -> Result<AuthenticatedSession, AuthError> {
         self.accounts
-            .by_session(token)
+            .by_session(token, self.session_ttl)
             .await?
             .ok_or(AuthError::Unauthorized)
     }
