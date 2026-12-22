@@ -9,9 +9,10 @@ use crate::{
     application::{
         auth::{
             AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, AuthError,
-            InsertAccount, InvitePreview, IssueBotToken, IssuedInvite, IssuedServiceAccount,
-            LoginAvailability, PasswordResetPreview, PersonalToken, RegistrationInvite,
-            RegistrationMode, ServiceAccount, TokenActor, ValidatedInvite, ValidatedServiceAccount,
+            AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken, IssuedInvite,
+            IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
+            RegistrationInvite, RegistrationMode, ServiceAccount, SessionRefresh, SessionTtl,
+            TokenActor, ValidatedInvite, ValidatedServiceAccount,
         },
         events::LiveHub,
         shutdown::Shutdown,
@@ -35,7 +36,7 @@ const START_SESSION: &str = "WITH active_account AS (
     RETURNING id, name, login, avatar_url, locale, is_admin
 ), new_session AS (
     INSERT INTO sessions (user_id, token_hash, expires_at)
-    SELECT id, $3, statement_timestamp() + interval '24 hours' FROM active_account
+    SELECT id, $3, statement_timestamp() + make_interval(secs => $4) FROM active_account
     RETURNING user_id
 )
 SELECT a.id, a.name, a.login, a.avatar_url, a.locale, a.is_admin
@@ -51,6 +52,20 @@ impl FromRow<'_, PgRow> for AccountSummary {
             avatar_url: row.try_get("avatar_url")?,
             locale: Locale::from_db(&locale_raw),
             is_admin: row.try_get("is_admin")?,
+        })
+    }
+}
+
+impl FromRow<'_, PgRow> for AuthenticatedSession {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        let refreshed: bool = row.try_get("refreshed")?;
+        Ok(Self {
+            account: AccountSummary::from_row(row)?,
+            refresh: if refreshed {
+                SessionRefresh::Extended
+            } else {
+                SessionRefresh::Unchanged
+            },
         })
     }
 }
@@ -314,7 +329,11 @@ impl Accounts for PgAccounts {
             .map_err(AuthError::internal("find account by login"))
     }
 
-    async fn start_session(&self, user: &User) -> Result<(AccountSummary, String), AuthError> {
+    async fn start_session(
+        &self,
+        user: &User,
+        ttl: SessionTtl,
+    ) -> Result<(AccountSummary, String), AuthError> {
         let mut secret = [0_u8; 32];
         getrandom::fill(&mut secret).map_err(AuthError::internal("generate session token"))?;
         let token = hex::encode(secret);
@@ -322,6 +341,7 @@ impl Accounts for PgAccounts {
             .bind(user.id())
             .bind(user.password_hash())
             .bind(Sha256::digest(token.as_bytes()).as_slice())
+            .bind(f64::from(ttl.seconds_u32()))
             .fetch_optional(&self.pool)
             .await
             .map_err(AuthError::internal("start session"))?
@@ -342,9 +362,15 @@ impl Accounts for PgAccounts {
         Ok(())
     }
 
-    async fn by_session(&self, token: &str) -> Result<Option<AccountSummary>, AuthError> {
+    async fn by_session(
+        &self,
+        token: &str,
+        ttl: SessionTtl,
+    ) -> Result<Option<AuthenticatedSession>, AuthError> {
         sqlx::query_as(sessions::AUTHENTICATE)
             .bind(Sha256::digest(token.as_bytes()).as_slice())
+            .bind(f64::from(ttl.seconds_u32()))
+            .bind(f64::from(ttl.half_seconds_u32()))
             .fetch_optional(&self.pool)
             .await
             .map_err(AuthError::internal("authenticate session"))

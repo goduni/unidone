@@ -1,8 +1,8 @@
 use super::{
-    AcceptedInvite, AccountRole, AccountSummary, ActorProfile, InvitePreview, IssueBotToken,
-    IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
-    RegistrationInvite, RegistrationMode, ServiceAccount, TokenActor, ValidatedInvite,
-    ValidatedServiceAccount, error::AuthError,
+    AcceptedInvite, AccountRole, AccountSummary, ActorProfile, AuthenticatedSession, InvitePreview,
+    IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetPreview,
+    PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount, SessionTtl, TokenActor,
+    ValidatedInvite, ValidatedServiceAccount, error::AuthError,
 };
 use crate::{User, domain::locale::Locale};
 use async_trait::async_trait;
@@ -79,10 +79,18 @@ pub(crate) trait Accounts: Send + Sync {
     ) -> Result<AccountRole, AuthError>;
     async fn by_login(&self, login: &str) -> Result<Option<User>, AuthError>;
     /// Rechecks the credentials and active flag, records activity and opens a session atomically.
-    async fn start_session(&self, user: &User) -> Result<(AccountSummary, String), AuthError>;
+    async fn start_session(
+        &self,
+        user: &User,
+        ttl: SessionTtl,
+    ) -> Result<(AccountSummary, String), AuthError>;
     async fn end_session(&self, token: &str, endpoints: &[String]) -> Result<(), AuthError>;
-    /// Resolves a live session for an active user.
-    async fn by_session(&self, token: &str) -> Result<Option<AccountSummary>, AuthError>;
+    /// Resolves a live session for an active user, extending it when past half its lifetime.
+    async fn by_session(
+        &self,
+        token: &str,
+        ttl: SessionTtl,
+    ) -> Result<Option<AuthenticatedSession>, AuthError>;
     async fn actor_profile(&self, user: Uuid) -> Result<Option<ActorProfile>, AuthError>;
 }
 

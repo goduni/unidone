@@ -13,7 +13,7 @@ use crate::presentation::{
 };
 use crate::{
     application::{
-        auth::{AccountSummary, Auth, AuthError},
+        auth::{AccountSummary, Auth, AuthError, SessionRefresh},
         oauth::{Consent, MANAGE, SCOPE},
     },
     domain::locale::Locale,
@@ -107,12 +107,24 @@ impl Request {
     }
 }
 
-async fn current(oauth: &OAuth, headers: &HeaderMap) -> Result<Option<AccountSummary>, AuthError> {
+struct CurrentSession {
+    account: AccountSummary,
+    refreshed_cookie: Option<String>,
+}
+
+async fn current(oauth: &OAuth, headers: &HeaderMap) -> Result<Option<CurrentSession>, AuthError> {
     let Some(secret) = session_cookie(headers) else {
         return Ok(None);
     };
     match oauth.auth.session(secret).await {
-        Ok(account) => Ok(Some(account)),
+        Ok(authenticated) => {
+            let refreshed_cookie = (authenticated.refresh == SessionRefresh::Extended)
+                .then(|| set_cookie(secret, oauth.auth.session_ttl()));
+            Ok(Some(CurrentSession {
+                account: authenticated.account,
+                refreshed_cookie,
+            }))
+        }
         Err(AuthError::Unauthorized) => Ok(None),
         Err(err) => Err(err),
     }
@@ -121,25 +133,30 @@ async fn current(oauth: &OAuth, headers: &HeaderMap) -> Result<Option<AccountSum
 pub(super) async fn connections(
     State(oauth): State<OAuth>,
     headers: HeaderMap,
-) -> Result<Json<Vec<Connection>>, Problem> {
-    let user = current(&oauth, &headers)
+) -> Result<Response, Problem> {
+    let session = current(&oauth, &headers)
         .await?
         .ok_or_else(Problem::session_required)?;
-    check_account(&headers, user.id)?;
-    Ok(Json(oauth.store.connections(user.id).await?))
+    check_account(&headers, session.account.id)?;
+    let list: Vec<Connection> = oauth.store.connections(session.account.id).await?;
+    attach_cookie(Json(list).into_response(), session.refreshed_cookie).map_err(Problem::from)
 }
 
 pub(super) async fn disconnect(
     State(oauth): State<OAuth>,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-) -> Result<StatusCode, Problem> {
-    let user = current(&oauth, &headers)
+) -> Result<Response, Problem> {
+    let session = current(&oauth, &headers)
         .await?
         .ok_or_else(Problem::session_required)?;
-    check_account(&headers, user.id)?;
-    oauth.store.disconnect(user.id, id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    check_account(&headers, session.account.id)?;
+    oauth.store.disconnect(session.account.id, id).await?;
+    attach_cookie(
+        StatusCode::NO_CONTENT.into_response(),
+        session.refreshed_cookie,
+    )
+    .map_err(Problem::from)
 }
 
 async fn active_bots(oauth: &OAuth, account: Option<&AccountSummary>) -> Result<BotAccess, Error> {
@@ -237,16 +254,37 @@ async fn authorize(
         Ok(valid) => valid,
         Err(error) => return target.req.redirect(&oauth.issuer, "error", error),
     };
-    let account = current(oauth, headers).await?;
-    let locale = resolve_locale(account.as_ref(), headers);
+    let (account, refreshed) = current_parts(oauth, headers).await?;
     let flow = Flow {
         uri: target.uri,
         req: target.req,
         permissions,
         name: &client.name,
-        locale,
+        locale: resolve_locale(account.as_ref(), headers),
     };
-    flow.respond(oauth, account, decision).await
+    let response = flow.respond(oauth, account, decision).await?;
+    attach_refresh_if_absent(response, refreshed)
+}
+
+async fn current_parts(
+    oauth: &OAuth,
+    headers: &HeaderMap,
+) -> Result<(Option<AccountSummary>, Option<String>), AuthError> {
+    Ok(match current(oauth, headers).await? {
+        Some(session) => (Some(session.account), session.refreshed_cookie),
+        None => (None, None),
+    })
+}
+
+fn attach_refresh_if_absent(
+    response: Response,
+    refreshed: Option<String>,
+) -> Result<Response, Error> {
+    if response.headers().contains_key(header::SET_COOKIE) {
+        Ok(response)
+    } else {
+        with_cookie(response, refreshed)
+    }
 }
 
 fn resolve_locale(account: Option<&AccountSummary>, headers: &HeaderMap) -> Locale {
@@ -300,7 +338,7 @@ impl Decision {
         let (account, token) = auth.login(login, password).await?;
         Ok(Identity {
             account,
-            cookie: Some(set_cookie(&token)),
+            cookie: Some(set_cookie(&token, auth.session_ttl())),
         })
     }
 }
@@ -443,7 +481,11 @@ impl Flow<'_> {
     }
 }
 
-fn with_cookie(mut response: Response, session: Option<String>) -> Result<Response, Error> {
+fn with_cookie(response: Response, session: Option<String>) -> Result<Response, Error> {
+    attach_cookie(response, session).map_err(Error::from)
+}
+
+fn attach_cookie(mut response: Response, session: Option<String>) -> Result<Response, AuthError> {
     if let Some(cookie) = session {
         let _ = response.headers_mut().insert(
             header::SET_COOKIE,
