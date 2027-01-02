@@ -97,6 +97,11 @@ for (const [scenario, name, expected] of [
     "Новое название",
   ],
   [
+    "subtasks",
+    "subtasks can be created inline in task details and show completion progress on details, board, and list views",
+    "ok",
+  ],
+  [
     "comment-mention",
     "native comment suggestions replace the token at the caret and stay dismissed",
     "ok",

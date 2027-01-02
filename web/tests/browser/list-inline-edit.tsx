@@ -61,6 +61,7 @@ type MockTask = {
   is_complete: boolean;
   comment_count: number;
   child_count: number;
+  completed_child_count: number;
   cover_id: string | null;
   cover_name: string | null;
 };
@@ -83,6 +84,7 @@ const tasks: MockTask[] = [
     is_complete: false,
     comment_count: 0,
     child_count: 0,
+    completed_child_count: 0,
     cover_id: null,
     cover_name: null,
   },

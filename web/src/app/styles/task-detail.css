@@ -310,6 +310,165 @@
   min-height: 40px;
 }
 
+/* Task subtasks section */
+.task-subtasks {
+  display: grid;
+  gap: var(--space-3);
+}
+.subtasks-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.subtasks-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.issue-copy .subtasks-heading h2 {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.issue-copy .subtasks-heading h2 small {
+  margin-left: 0;
+}
+.subtasks-progress {
+  font-variant-numeric: tabular-nums;
+}
+.subtasks-progress[data-complete] {
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+}
+.subtasks-bar {
+  display: block;
+  width: 72px;
+  height: 4px;
+  background: var(--line);
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  appearance: none;
+}
+.subtasks-bar::-webkit-progress-bar {
+  background: var(--line);
+}
+.subtasks-bar::-webkit-progress-value {
+  background: var(--good);
+  border-radius: 4px;
+}
+.subtasks-bar::-moz-progress-bar {
+  background: var(--good);
+  border-radius: 4px;
+}
+.subtask-add-trigger {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: var(--type-meta);
+}
+.subtasks-list {
+  margin: 0;
+}
+.subtask-link {
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 8px;
+  margin-inline: -8px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  transition: background-color var(--ease-state);
+}
+@media (hover: hover) {
+  .subtask-link:hover {
+    background: var(--surface-subtle);
+    text-decoration: none;
+  }
+}
+.subtask-status {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.subtask-link .task-key {
+  flex: none;
+}
+.subtask-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.subtask-item[data-complete] .subtask-name {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.subtask-stage {
+  margin-inline-start: auto;
+  flex: none;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-micro);
+  color: var(--text-muted);
+}
+.subtask-draft {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+.subtask-draft-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 8px;
+  border: 1px solid var(--input-edge);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+}
+.subtask-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.subtask-draft-row:focus-within {
+  border-color: var(--focus);
+  box-shadow: var(--focus-halo);
+}
+.subtask-draft-row input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 3px 4px;
+  background: transparent;
+  font-size: var(--type-control);
+}
+.subtask-draft-row input:focus {
+  outline: none;
+}
+.subtask-draft-submit {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: var(--type-meta);
+}
+@media (max-width: 600px) {
+  .subtask-stage {
+    display: none;
+  }
+  .subtask-draft-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .subtask-draft-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+
 /* Description Markdown view */
 .issue-copy > .prose.description-view {
   display: grid;

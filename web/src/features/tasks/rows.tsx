@@ -38,6 +38,7 @@ type Props = {
   reload: () => void;
   boardView: boolean;
   childrenCount: number;
+  completedChildrenCount: number;
   cover: { id: string; name: string } | null;
   dragged: boolean;
   selected?: boolean | undefined;
@@ -59,6 +60,7 @@ export function TaskRow({
   reload,
   boardView,
   childrenCount,
+  completedChildrenCount,
   cover,
   dragged,
   selected,
@@ -191,10 +193,20 @@ export function TaskRow({
           counts={
             <>
               {childrenCount > 0 && (
-                <span>
+                <span
+                  className="subtask-count"
+                  data-complete={
+                    completedChildrenCount === childrenCount || undefined
+                  }
+                  title={tr(
+                    "Подзадачи: {done} из {total}",
+                    "Subtasks: {done} of {total}",
+                    { done: completedChildrenCount, total: childrenCount },
+                  )}
+                >
                   <span className="sr">{tr("Подзадачи: ", "Subtasks: ")}</span>
                   <Icon name="branch" size={12} />
-                  {childrenCount}
+                  {completedChildrenCount}/{childrenCount}
                 </span>
               )}
               {item.comment_count > 0 && (
@@ -269,6 +281,23 @@ export function TaskRow({
           </span>
           <a className="task-title" href={taskPath}>
             <span>{item.title}</span>
+            {childrenCount > 0 && (
+              <span
+                className="list-subtasks subtask-count"
+                data-complete={
+                  completedChildrenCount === childrenCount || undefined
+                }
+                title={tr(
+                  "Подзадачи: {done} из {total}",
+                  "Subtasks: {done} of {total}",
+                  { done: completedChildrenCount, total: childrenCount },
+                )}
+              >
+                <span className="sr">{tr("Подзадачи: ", "Subtasks: ")}</span>
+                <Icon name="branch" size={12} />
+                {completedChildrenCount}/{childrenCount}
+              </span>
+            )}
             {item.label_ids.length > 0 && (
               <span className="list-badges">
                 <LabelChips labelIds={item.label_ids} labelsById={labelsById} />

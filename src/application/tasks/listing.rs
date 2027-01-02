@@ -26,6 +26,7 @@ pub(crate) struct BoardTask {
     is_complete: bool,
     comment_count: i64,
     child_count: i64,
+    completed_child_count: i64,
     cover_id: Option<Uuid>,
     cover_name: Option<String>,
 }

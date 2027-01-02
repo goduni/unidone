@@ -45,7 +45,13 @@ export function taskApi() {
     if (r.method === "GET") {
       if (path === project + "/boards/b/tasks")
         return Response.json([
-          { ...item, child_count: 0, cover_id: null, cover_name: null },
+          {
+            ...item,
+            child_count: 0,
+            completed_child_count: 0,
+            cover_id: null,
+            cover_name: null,
+          },
         ]);
       if (path === endpoint) return Response.json(item);
       if (path === project + "/tasks") return Response.json([item]);
