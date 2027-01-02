@@ -51,6 +51,7 @@ export {
   readTasks,
   matchesTask,
   bulkEditTasks,
+  defaultSubtaskColumn,
   type BulkEditPayload,
   type Task,
 } from "./model";
@@ -1057,6 +1058,9 @@ export function BoardTasks({
                                   reload={data.reload}
                                   boardView={boardView}
                                   childrenCount={t.child_count}
+                                  completedChildrenCount={
+                                    t.completed_child_count
+                                  }
                                   cover={
                                     t.cover_id && t.cover_name
                                       ? { id: t.cover_id, name: t.cover_name }

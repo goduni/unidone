@@ -349,3 +349,96 @@ async fn invalid_board_locations_do_not_reserve_task_numbers() {
     let valid = json!({"title":"First","board_id":board,"column_id":ready});
     assert_eq!(create(&admin, &tasks, valid).await["number"], 1);
 }
+
+async fn assert_board_child_counts(
+    admin: &Client,
+    board_tasks_path: &str,
+    parent_id: &Value,
+    expected: (u64, u64),
+) {
+    let rows = admin.read(board_tasks_path).await;
+    let parent = rows
+        .as_array()
+        .expect("board task list")
+        .iter()
+        .find(|row| row["id"] == *parent_id)
+        .expect("parent task on board");
+    assert_eq!(parent["child_count"], json!(expected.0));
+    assert_eq!(parent["completed_child_count"], json!(expected.1));
+}
+
+struct ChildCountFixtures {
+    tasks_path: String,
+    board_tasks_path: String,
+    parent: Value,
+    open_column: Value,
+    done_column: Value,
+}
+
+async fn mark_column_complete(admin: &Client, board: &str, col: &Value) {
+    let path = format!("{board}/columns/{}", col.as_str().expect("column ID"));
+    let cfg = json!({"name": "Done", "is_complete": true});
+    assert_eq!(admin.request("PUT", &path, cfg).await.status(), 204);
+}
+
+async fn create_child_count_fixtures(admin: &Client) -> ChildCountFixtures {
+    let project = project(admin, &admin.create().await, "WEB").await;
+    let tasks_path = format!("{project}/tasks");
+    let boards = format!("{project}/boards");
+    let board_id = admin.read(&boards).await[0]["id"].clone();
+    let board = format!("{boards}/{}", board_id.as_str().expect("board ID"));
+    let open_column = column(admin, &board, "Open").await;
+    let done_column = column(admin, &board, "Done").await;
+    mark_column_complete(admin, &board, &done_column).await;
+    let body = json!({"title":"Parent","board_id":board_id,"column_id":open_column});
+    let parent = create(admin, &tasks_path, body).await;
+    ChildCountFixtures {
+        tasks_path,
+        board_tasks_path: format!("{board}/tasks"),
+        parent,
+        open_column,
+        done_column,
+    }
+}
+
+async fn create_subtask(admin: &Client, fixture: &ChildCountFixtures, title: &str) -> Value {
+    let body = json!({
+        "title": title,
+        "board_id": fixture.parent["board_id"],
+        "column_id": fixture.open_column,
+        "parent_id": fixture.parent["id"],
+    });
+    create(admin, &fixture.tasks_path, body).await
+}
+
+async fn move_child(
+    admin: &Client,
+    fixture: &ChildCountFixtures,
+    child: &Value,
+    target_column: &Value,
+) {
+    let path = individual(&fixture.tasks_path, child);
+    assert_eq!(
+        patch(admin, &path, json!({"column_id": target_column})).await,
+        204
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn board_tasks_report_child_and_completed_child_counts() {
+    let admin = Client::signed_in().await;
+    let fixture = create_child_count_fixtures(&admin).await;
+    let parent_id = &fixture.parent["id"];
+    let path = &fixture.board_tasks_path;
+    assert_board_child_counts(&admin, path, parent_id, (0, 0)).await;
+    let first = create_subtask(&admin, &fixture, "First child").await;
+    let second = create_subtask(&admin, &fixture, "Second child").await;
+    assert_board_child_counts(&admin, path, parent_id, (2, 0)).await;
+    move_child(&admin, &fixture, &first, &fixture.done_column).await;
+    assert_board_child_counts(&admin, path, parent_id, (2, 1)).await;
+    move_child(&admin, &fixture, &second, &fixture.done_column).await;
+    assert_board_child_counts(&admin, path, parent_id, (2, 2)).await;
+    move_child(&admin, &fixture, &first, &fixture.open_column).await;
+    assert_board_child_counts(&admin, path, parent_id, (2, 1)).await;
+}

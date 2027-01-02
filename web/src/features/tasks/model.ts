@@ -41,6 +41,7 @@ export type TaskSummary = Omit<ReturnType<typeof task>, "description">;
 export const boardTask = object({
   ...taskFields,
   child_count: count,
+  completed_child_count: count,
   cover_id: nullable(str),
   cover_name: nullable(str),
 });
@@ -73,6 +74,32 @@ export function moveTask(
     column_id: columnId,
     ...(position !== undefined ? { position } : {}),
   });
+}
+
+export function defaultSubtaskColumn(
+  columns: readonly BoardInfo["columns"][number][],
+) {
+  const sorted = columns.toSorted((a, b) => a.position - b.position);
+  return sorted.find((column) => !column.is_complete) ?? sorted[0];
+}
+
+export async function createSubtask(
+  project: string,
+  input: {
+    title: string;
+    boardId: string;
+    columnId: string;
+    parentId: string;
+  },
+) {
+  return object({ id: str })(
+    await write("/api" + project + "/tasks", "POST", {
+      title: input.title,
+      board_id: input.boardId,
+      column_id: input.columnId,
+      parent_id: input.parentId,
+    }),
+  );
 }
 
 export type BulkEditPayload = {

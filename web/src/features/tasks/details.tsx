@@ -40,6 +40,7 @@ import { TaskDescription } from "./description";
 import { instant, localInput, useCurrentMinute } from "../../shared/date";
 import { TaskDeadline } from "./deadline";
 import { Files } from "./files";
+import { Subtasks } from "./subtasks";
 
 export function TaskLink({
   project,
@@ -88,9 +89,9 @@ export function TaskDetails({
   );
   useLiveEvents(
     (event) =>
-      (event.scope === "task" && (!event.task_id || event.task_id === id)) ||
-      (event.scope === "project" &&
-        (!event.project_id || event.project_id === projectId)),
+      ((event.scope === "task" || event.scope === "project") &&
+        (!event.project_id || event.project_id === projectId)) ||
+      (event.scope === "task" && event.task_id === id),
     data.reload,
   );
   return (
@@ -102,10 +103,21 @@ export function TaskDetails({
         const labelsById = new Map(
             context.labels.map((label) => [label.id, label]),
           ),
-          columnsById = new Map(
+          columnMetaById = new Map(
             context.boards.flatMap((board) =>
-              board.columns.map((column) => [column.id, column.name] as const),
+              board.columns
+                .toSorted((a, z) => a.position - z.position)
+                .map(
+                  (column, colIndex) =>
+                    [
+                      column.id,
+                      { name: column.name, index: colIndex },
+                    ] as const,
+                ),
             ),
+          ),
+          columnsById = new Map(
+            Array.from(columnMetaById, ([colId, meta]) => [colId, meta.name]),
           ),
           richText = {
             project,
@@ -327,21 +339,18 @@ export function TaskDetails({
                   <TaskLink project={project} item={parent} />
                 </p>
               )}
-              {children.length > 0 && (
-                <section>
-                  <h2>
-                    {tr("Подзадачи", "Subtasks")}{" "}
-                    <small>{children.length}</small>
-                  </h2>
-                  <ul className="links">
-                    {children.map((t) => (
-                      <li key={t.id}>
-                        <TaskLink project={project} item={t} />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
+              <Subtasks
+                key={item.id}
+                project={project}
+                parentId={item.id}
+                boardId={item.board_id}
+                fallbackColumnId={item.column_id}
+                boardColumns={columns}
+                columnMetaById={columnMetaById}
+                items={children}
+                writable={writable}
+                reload={data.reload}
+              />
               <Files path={path} writable={writable} />
               <Discussion
                 taskId={id}

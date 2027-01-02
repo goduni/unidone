@@ -18,9 +18,12 @@ comment_counts AS (
     GROUP BY tc.task_id
 ),
 child_counts AS (
-    SELECT ch.parent_id AS task_id, count(*)::bigint AS total
+    SELECT ch.parent_id AS task_id,
+           count(*)::bigint AS total,
+           count(*) FILTER (WHERE cc.is_complete)::bigint AS completed
     FROM tasks ch
     JOIN board_tasks bt ON bt.id = ch.parent_id
+    JOIN board_columns cc ON cc.id = ch.column_id
     GROUP BY ch.parent_id
 ),
 task_label_lists AS (
@@ -35,6 +38,7 @@ SELECT bt.id, bt.title, bt.reference, bt.number, bt.board_id, bt.column_id,
        bt.parent_id, bt.assignee_id, bt.due_at, bt.is_complete,
        COALESCE(cc.total, 0) AS comment_count,
        COALESCE(ch.total, 0) AS child_count,
+       COALESCE(ch.completed, 0) AS completed_child_count,
        cover.id AS cover_id, cover.file_name AS cover_name
 FROM board_tasks bt
 LEFT JOIN comment_counts cc ON cc.task_id = bt.id

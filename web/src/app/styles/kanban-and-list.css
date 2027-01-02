@@ -405,6 +405,26 @@
 .task-list .task-title {
   font-weight: 500;
 }
+.subtask-count {
+  font-variant-numeric: tabular-nums;
+}
+.subtask-count[data-complete] {
+  color: var(--good);
+}
+.task-list .list-subtasks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: 8px;
+  font-size: var(--type-micro);
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.task-list .list-subtasks[data-complete] {
+  color: var(--good);
+}
 .task-list .row-person > span:last-child,
 .task-list .row-person .row-person-name {
   white-space: nowrap;

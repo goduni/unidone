@@ -48,6 +48,7 @@ const tasks = [
 ].map((t, index) => ({
   ...t,
   child_count: 0,
+  completed_child_count: 0,
   cover_id: null,
   cover_name: null,
   id: String(t.number),

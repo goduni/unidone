@@ -1,8 +1,9 @@
 import { expect, test, spyOn } from "bun:test";
-import { boardTasks } from "../src/features/tasks";
+import { boardTasks, defaultSubtaskColumn } from "../src/features/tasks";
 const sample = {
   id: "1",
-  child_count: 1,
+  child_count: 3,
+  completed_child_count: 2,
   cover_id: null,
   cover_name: null,
   board_id: "a",
@@ -19,7 +20,7 @@ const sample = {
   assignee_id: null,
   is_complete: false,
 };
-for (const malformed of ["", "title", "deadline"])
+for (const malformed of ["", "title", "deadline", "completed_child_count"])
   test(
     malformed
       ? "rejects an invalid " + malformed
@@ -39,6 +40,10 @@ for (const malformed of ["", "title", "deadline"])
               ...sample,
               title: malformed === "title" ? 3 : sample.title,
               due_at: malformed === "deadline" ? "yesterday" : null,
+              completed_child_count:
+                malformed === "completed_child_count"
+                  ? -1
+                  : sample.completed_child_count,
             },
             { ...sample, id: "2", parent_id: "1", board_id: "b" },
           ]),
@@ -55,10 +60,30 @@ for (const malformed of ["", "title", "deadline"])
         else {
           const value = await read;
           expect(value.rows).toEqual([sample]);
-          expect(value.rows[0]?.child_count).toBe(1);
+          expect(value.rows[0]?.child_count).toBe(3);
+          expect(value.rows[0]?.completed_child_count).toBe(2);
         }
       } finally {
         request.mockRestore();
       }
     },
   );
+
+test("defaultSubtaskColumn picks first non-complete column by position and falls back when all complete", () => {
+  expect(
+    defaultSubtaskColumn([
+      { id: "done", name: "Done", is_complete: true, position: 0 },
+      { id: "later", name: "Later", is_complete: false, position: 2 },
+      { id: "todo", name: "To Do", is_complete: false, position: 1 },
+    ])?.id,
+  ).toBe("todo");
+
+  expect(
+    defaultSubtaskColumn([
+      { id: "done-2", name: "Archived", is_complete: true, position: 2 },
+      { id: "done-1", name: "Done", is_complete: true, position: 1 },
+    ])?.id,
+  ).toBe("done-1");
+
+  expect(defaultSubtaskColumn([])).toBeUndefined();
+});
