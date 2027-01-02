@@ -249,8 +249,16 @@
   margin: 0 1px 19px;
   flex-shrink: 0;
 }
+.search-box > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .search-box kbd,
 .home-search kbd {
+  flex: none;
+  white-space: nowrap;
   margin-inline-start: auto;
   color: var(--text-muted);
   font: inherit;

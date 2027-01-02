@@ -327,7 +327,7 @@ function SearchTrigger({ open }: { open: () => void }) {
       onClick={open}
     >
       <Icon name="search" />
-      <span>{label}</span>
+      <span>{tr("Поиск…", "Search…")}</span>
       <kbd>{isMacPlatform() ? "⌘ K" : "Ctrl K"}</kbd>
     </button>
   );

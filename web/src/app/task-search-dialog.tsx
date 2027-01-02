@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -99,6 +100,14 @@ export function TaskSearchDialog({
     0,
     flatOptions.findIndex((item) => item.id === selected),
   );
+  const keyboardMoved = useRef(false);
+  useEffect(() => {
+    if (!keyboardMoved.current) return;
+    keyboardMoved.current = false;
+    document
+      .getElementById(listId + "-" + active)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active, listId]);
   const hasGroups = commands.length > 0;
   const actionsHeadingId = listId + "-actions";
   const navHeadingId = listId + "-navigation";
@@ -127,6 +136,7 @@ export function TaskSearchDialog({
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const delta = e.key === "ArrowDown" ? 1 : -1;
+      keyboardMoved.current = true;
       setSelected((current) => {
         const currentIndex = Math.max(
           0,
@@ -136,9 +146,6 @@ export function TaskSearchDialog({
           flatOptions.length - 1,
           Math.max(0, currentIndex + delta),
         );
-        document
-          .getElementById(listId + "-" + next)
-          ?.scrollIntoView({ block: "nearest" });
         return flatOptions[next]!.id;
       });
     }
