@@ -7,12 +7,21 @@ use crate::{
     domain::locale::Locale,
     infrastructure::postgres::inbox_dispatch::summary,
 };
+use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
+use tokio::{
+    task::{self, JoinError, JoinSet},
+    time::sleep,
+};
 use uuid::Uuid;
 
+type TaskOutcome = Result<(task::Id, ()), JoinError>;
+
 const MAX_ATTEMPTS: i32 = 6;
+const MAX_CONCURRENT_DELIVERIES: usize = 8;
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 const CLAIM_DELIVERY: &str = "WITH stale AS (
         DELETE FROM channel_deliveries
@@ -22,7 +31,10 @@ const CLAIM_DELIVERY: &str = "WITH stale AS (
         SELECT d.id
         FROM channel_deliveries d
         JOIN notification_channels c ON c.id = d.channel_id
-        WHERE c.enabled AND d.available_at <= now()
+        WHERE c.enabled
+          AND c.kind = ANY($2::text[])
+          AND d.available_at <= now()
+          AND NOT (d.channel_id = ANY($1::uuid[]))
         ORDER BY d.available_at, d.id
         LIMIT 1
         FOR UPDATE OF d SKIP LOCKED
@@ -61,46 +73,227 @@ struct ClaimedDelivery {
     owner_locale: String,
 }
 
+#[derive(Clone, Copy)]
+struct WorkerOptions {
+    max_concurrent: usize,
+    poll_interval: Duration,
+}
+
+#[derive(Clone, Copy)]
+enum WaitOutcome {
+    Continue,
+    Stop,
+}
+
+#[async_trait]
+trait DeliveryBackend: Clone + Send + Sync + 'static {
+    type Job: Send + 'static;
+
+    fn is_closed(&self) -> bool;
+    fn channel_id(job: &Self::Job) -> Uuid;
+    async fn claim_next(&self, excluded: &[Uuid]) -> Result<Option<Self::Job>, String>;
+    async fn process(self, job: Self::Job);
+}
+
+#[derive(Clone)]
+struct PgDeliveryBackend {
+    pool: PgPool,
+    registry: ChannelRegistry,
+    public_base_url: Option<String>,
+}
+
+#[async_trait]
+impl DeliveryBackend for PgDeliveryBackend {
+    type Job = ClaimedDelivery;
+
+    fn is_closed(&self) -> bool {
+        self.pool.is_closed()
+    }
+
+    fn channel_id(job: &Self::Job) -> Uuid {
+        job.channel_id
+    }
+
+    async fn claim_next(&self, excluded: &[Uuid]) -> Result<Option<Self::Job>, String> {
+        let kinds = self.registry.configured_kinds();
+        if kinds.is_empty() {
+            return Ok(None);
+        }
+        sqlx::query_as::<_, ClaimedDelivery>(CLAIM_DELIVERY)
+            .bind(excluded)
+            .bind(kinds)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn process(self, job: Self::Job) {
+        let outcome = dispatch(&job, &self.registry, self.public_base_url.as_deref()).await;
+        if let Err(error) = finish(&self.pool, &job, outcome).await {
+            tracing::error!(error = %error, "finish external notification channel delivery failed");
+        }
+    }
+}
+
+struct InFlightTracker {
+    active: BTreeMap<task::Id, Uuid>,
+    tasks: JoinSet<()>,
+}
+
+impl InFlightTracker {
+    fn new() -> Self {
+        Self {
+            active: BTreeMap::new(),
+            tasks: JoinSet::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.tasks.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
+    }
+
+    fn excluded_channels(&self) -> Vec<Uuid> {
+        self.active.values().copied().collect()
+    }
+
+    fn spawn<Fut>(&mut self, channel_id: Uuid, future: Fut)
+    where
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let task_id = self.tasks.spawn(future).id();
+        let _ = self.active.insert(task_id, channel_id);
+    }
+
+    async fn join_one(&mut self) {
+        if let Some(outcome) = self.tasks.join_next_with_id().await {
+            self.release_completed(outcome);
+        }
+    }
+
+    fn release_completed(&mut self, outcome: TaskOutcome) {
+        match outcome {
+            Ok((task_id, ())) => {
+                let _ = self.active.remove(&task_id);
+            }
+            Err(error) => {
+                let _ = self.active.remove(&error.id());
+                if !error.is_cancelled() {
+                    tracing::error!(error = %error, "channel delivery task panicked");
+                }
+            }
+        }
+    }
+
+    async fn shutdown(&mut self) {
+        self.tasks.shutdown().await;
+        self.active.clear();
+    }
+}
+
 pub(super) async fn run(
     pool: PgPool,
     registry: ChannelRegistry,
     public_base_url: Option<String>,
+    shutdown: Shutdown,
+) {
+    let backend = PgDeliveryBackend {
+        pool,
+        registry,
+        public_base_url,
+    };
+    let options = WorkerOptions {
+        max_concurrent: MAX_CONCURRENT_DELIVERIES,
+        poll_interval: IDLE_POLL_INTERVAL,
+    };
+    run_loop(backend, options, shutdown).await;
+}
+
+async fn run_loop<Backend: DeliveryBackend>(
+    backend: Backend,
+    options: WorkerOptions,
     mut shutdown: Shutdown,
 ) {
-    while !pool.is_closed() && !shutdown.is_triggered() {
-        if step(&pool, &registry, public_base_url.as_deref()).await {
-            continue;
-        }
-        if shutdown.sleep(Duration::from_secs(2)).await {
+    let mut tracker = InFlightTracker::new();
+    while !backend.is_closed() && !shutdown.is_triggered() {
+        fill_slots(&backend, &mut tracker, options.max_concurrent, &shutdown).await;
+        if matches!(
+            wait_for_next(&mut tracker, options, &mut shutdown).await,
+            WaitOutcome::Stop
+        ) {
             break;
         }
     }
+    tracker.shutdown().await;
 }
 
-async fn step(pool: &PgPool, registry: &ChannelRegistry, public_base_url: Option<&str>) -> bool {
-    match deliver_next(pool, registry, public_base_url).await {
-        Ok(more) => more,
-        Err(error) => {
-            tracing::error!(error = %error, "process external notification channel queue failed");
-            false
+async fn fill_slots<Backend: DeliveryBackend>(
+    backend: &Backend,
+    tracker: &mut InFlightTracker,
+    max_concurrent: usize,
+    shutdown: &Shutdown,
+) {
+    while tracker.len() < max_concurrent && !shutdown.is_triggered() {
+        let excluded = tracker.excluded_channels();
+        match backend.claim_next(&excluded).await {
+            Ok(Some(job)) => {
+                let channel_id = Backend::channel_id(&job);
+                let worker = backend.clone();
+                tracker.spawn(channel_id, async move { worker.process(job).await });
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::error!(error = %error, "process external notification channel queue failed");
+                break;
+            }
         }
     }
 }
 
-async fn deliver_next(
-    pool: &PgPool,
-    registry: &ChannelRegistry,
-    public_base_url: Option<&str>,
-) -> Result<bool, sqlx::Error> {
-    let Some(job) = sqlx::query_as::<_, ClaimedDelivery>(CLAIM_DELIVERY)
-        .fetch_optional(pool)
-        .await?
-    else {
-        return Ok(false);
-    };
-    let outcome = dispatch(&job, registry, public_base_url).await;
-    finish(pool, &job, outcome).await?;
-    Ok(true)
+async fn wait_for_next(
+    tracker: &mut InFlightTracker,
+    options: WorkerOptions,
+    shutdown: &mut Shutdown,
+) -> WaitOutcome {
+    if tracker.is_empty() {
+        return wait_when_idle(options.poll_interval, shutdown).await;
+    }
+    if tracker.len() >= options.max_concurrent {
+        return wait_when_full(tracker, shutdown).await;
+    }
+    wait_when_partial(tracker, options.poll_interval, shutdown).await
+}
+
+async fn wait_when_idle(poll_interval: Duration, shutdown: &mut Shutdown) -> WaitOutcome {
+    if shutdown.sleep(poll_interval).await {
+        WaitOutcome::Stop
+    } else {
+        WaitOutcome::Continue
+    }
+}
+
+async fn wait_when_full(tracker: &mut InFlightTracker, shutdown: &mut Shutdown) -> WaitOutcome {
+    tokio::select! {
+        biased;
+        () = shutdown.wait() => WaitOutcome::Stop,
+        () = tracker.join_one() => WaitOutcome::Continue,
+    }
+}
+
+async fn wait_when_partial(
+    tracker: &mut InFlightTracker,
+    poll_interval: Duration,
+    shutdown: &mut Shutdown,
+) -> WaitOutcome {
+    tokio::select! {
+        biased;
+        () = shutdown.wait() => WaitOutcome::Stop,
+        () = tracker.join_one() => WaitOutcome::Continue,
+        () = sleep(poll_interval) => WaitOutcome::Continue,
+    }
 }
 
 async fn dispatch(
@@ -130,24 +323,29 @@ fn resolve_sender(kind: &str, registry: &ChannelRegistry) -> Option<super::regis
 
 fn build_message(job: &ClaimedDelivery, public_base_url: Option<&str>) -> ChannelMessage {
     let locale = Locale::from_db(&job.owner_locale);
+    ChannelMessage {
+        delivery_id: job.id,
+        event_kind: job.event_kind.clone(),
+        summary: localized_summary(job, locale),
+        details: job.details.clone(),
+        space_id: job.space_id,
+        project_id: job.project_id,
+        public_base_url: public_base_url.map(str::to_owned),
+        locale,
+    }
+}
+
+fn localized_summary(job: &ClaimedDelivery, locale: Locale) -> String {
     let recipient = if job.channel_space_id.is_none() {
         job.owner_user_id
     } else {
         Uuid::nil()
     };
     let localized = summary::format(recipient, &job.event_kind, &job.details, locale);
-    let text = if localized.is_empty() {
+    if localized.is_empty() {
         job.summary.clone()
     } else {
         localized
-    };
-    ChannelMessage {
-        summary: text,
-        details: job.details.clone(),
-        space_id: job.space_id,
-        project_id: job.project_id,
-        public_base_url: public_base_url.map(str::to_owned),
-        locale,
     }
 }
 
@@ -240,4 +438,219 @@ async fn mark_channel_error(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DeliveryBackend, WorkerOptions, run_loop};
+    use crate::application::shutdown::Shutdown;
+    use async_trait::async_trait;
+    use std::{
+        collections::VecDeque,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::{
+        sync::{Mutex, Notify, watch},
+        task::JoinHandle,
+        time::{sleep, timeout},
+    };
+    use uuid::Uuid;
+
+    type JobQueue = Arc<Mutex<VecDeque<FakeJob>>>;
+    type CompletedLog = Arc<Mutex<Vec<&'static str>>>;
+    type WorkerHandle = (watch::Sender<bool>, JoinHandle<()>);
+
+    struct FakeJob {
+        id: &'static str,
+        channel_id: Uuid,
+        gate: Option<Arc<Notify>>,
+        started: Option<Arc<Notify>>,
+    }
+
+    #[derive(Clone)]
+    struct FakeBackend {
+        queue: JobQueue,
+        completed: CompletedLog,
+        completed_signal: Arc<Notify>,
+        active_per_job: Arc<AtomicUsize>,
+        peak_concurrency: Arc<AtomicUsize>,
+    }
+
+    impl FakeBackend {
+        fn with_jobs(jobs: Vec<FakeJob>) -> Self {
+            Self {
+                queue: Arc::new(Mutex::new(jobs.into())),
+                completed: Arc::new(Mutex::new(Vec::new())),
+                completed_signal: Arc::new(Notify::new()),
+                active_per_job: Arc::new(AtomicUsize::new(0)),
+                peak_concurrency: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl DeliveryBackend for FakeBackend {
+        type Job = FakeJob;
+
+        fn is_closed(&self) -> bool {
+            false
+        }
+
+        fn channel_id(job: &Self::Job) -> Uuid {
+            job.channel_id
+        }
+
+        async fn claim_next(&self, excluded: &[Uuid]) -> Result<Option<Self::Job>, String> {
+            Ok(pop_eligible(&mut *self.queue.lock().await, excluded))
+        }
+
+        async fn process(self, job: Self::Job) {
+            let current = self
+                .active_per_job
+                .fetch_add(1, Ordering::SeqCst)
+                .saturating_add(1);
+            let _ = self.peak_concurrency.fetch_max(current, Ordering::SeqCst);
+            if let Some(started) = job.started {
+                started.notify_one();
+            }
+            if let Some(gate) = job.gate {
+                gate.notified().await;
+            }
+            let _ = self.active_per_job.fetch_sub(1, Ordering::SeqCst);
+            self.completed.lock().await.push(job.id);
+            self.completed_signal.notify_waiters();
+        }
+    }
+
+    fn pop_eligible(pending: &mut VecDeque<FakeJob>, excluded: &[Uuid]) -> Option<FakeJob> {
+        let idx = pending
+            .iter()
+            .position(|job| !excluded.contains(&job.channel_id))?;
+        pending.remove(idx)
+    }
+
+    fn test_options() -> WorkerOptions {
+        WorkerOptions {
+            max_concurrent: 4,
+            poll_interval: Duration::from_millis(15),
+        }
+    }
+
+    fn gated_job(
+        id: &'static str,
+        channel_id: Uuid,
+        gate: &Arc<Notify>,
+        started: &Arc<Notify>,
+    ) -> FakeJob {
+        FakeJob {
+            id,
+            channel_id,
+            gate: Some(Arc::clone(gate)),
+            started: Some(Arc::clone(started)),
+        }
+    }
+
+    const fn instant_job(id: &'static str, channel_id: Uuid) -> FakeJob {
+        FakeJob {
+            id,
+            channel_id,
+            gate: None,
+            started: None,
+        }
+    }
+
+    async fn wait_until_completed(backend: &FakeBackend, expected: usize) {
+        while backend.completed.lock().await.len() < expected {
+            backend.completed_signal.notified().await;
+        }
+    }
+
+    async fn wait_for_completed_count(backend: &FakeBackend, expected: usize) {
+        timeout(
+            Duration::from_secs(2),
+            wait_until_completed(backend, expected),
+        )
+        .await
+        .expect("timed out waiting for completions");
+    }
+
+    async fn stop_worker(stop_tx: watch::Sender<bool>, worker: JoinHandle<()>) {
+        let _ = stop_tx.send(true);
+        timeout(Duration::from_secs(2), worker)
+            .await
+            .expect("worker stopped")
+            .expect("worker joined");
+    }
+
+    fn spawn_worker(backend: FakeBackend) -> WorkerHandle {
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let worker = tokio::spawn(run_loop(
+            backend,
+            test_options(),
+            Shutdown::from_receiver(stop_rx),
+        ));
+        (stop_tx, worker)
+    }
+
+    #[tokio::test]
+    async fn fast_channel_completes_without_waiting_for_slow_channel() {
+        let slow_gate = Arc::new(Notify::new());
+        let slow_started = Arc::new(Notify::new());
+        let backend = FakeBackend::with_jobs(vec![
+            gated_job("slow", Uuid::new_v4(), &slow_gate, &slow_started),
+            instant_job("fast", Uuid::new_v4()),
+        ]);
+        let (stop_tx, worker) = spawn_worker(backend.clone());
+        timeout(Duration::from_secs(2), slow_started.notified())
+            .await
+            .expect("slow job started");
+        wait_for_completed_count(&backend, 1).await;
+        assert_eq!(*backend.completed.lock().await, vec!["fast"]);
+        slow_gate.notify_one();
+        wait_for_completed_count(&backend, 2).await;
+        assert_eq!(*backend.completed.lock().await, vec!["fast", "slow"]);
+        stop_worker(stop_tx, worker).await;
+    }
+
+    #[tokio::test]
+    async fn enforces_single_inflight_delivery_per_channel() {
+        let same_channel = Uuid::new_v4();
+        let first_gate = Arc::new(Notify::new());
+        let first_started = Arc::new(Notify::new());
+        let backend = FakeBackend::with_jobs(vec![
+            gated_job("first", same_channel, &first_gate, &first_started),
+            instant_job("second", same_channel),
+        ]);
+        let (stop_tx, worker) = spawn_worker(backend.clone());
+        timeout(Duration::from_secs(2), first_started.notified())
+            .await
+            .expect("first job started");
+        sleep(Duration::from_millis(40)).await;
+        assert_eq!(backend.peak_concurrency.load(Ordering::SeqCst), 1);
+        first_gate.notify_one();
+        wait_for_completed_count(&backend, 2).await;
+        assert_eq!(backend.peak_concurrency.load(Ordering::SeqCst), 1);
+        stop_worker(stop_tx, worker).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_aborts_inflight_delivery_cleanly() {
+        let blocked_gate = Arc::new(Notify::new());
+        let started = Arc::new(Notify::new());
+        let backend = FakeBackend::with_jobs(vec![gated_job(
+            "stuck",
+            Uuid::new_v4(),
+            &blocked_gate,
+            &started,
+        )]);
+        let (stop_tx, worker) = spawn_worker(backend);
+        timeout(Duration::from_secs(2), started.notified())
+            .await
+            .expect("stuck job started");
+        stop_worker(stop_tx, worker).await;
+    }
 }

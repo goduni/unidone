@@ -2,11 +2,13 @@ import { expect, test, spyOn } from "bun:test";
 import { memberCandidatesAt } from "../src/features/spaces";
 import { acceptInvite, previewInvite } from "../src/shared/invites";
 import {
+  createChannel,
   createChannelLink,
   createInvite,
   listChannelProviders,
   listChannels,
   testChannel,
+  updateChannel,
 } from "../src/features/connections/account-api";
 
 test("memberCandidatesAt sends query and validates candidates", async () => {
@@ -123,8 +125,9 @@ test("createInvite sends optional space and starter projects", async () => {
   }
 });
 
-test("notification channels API decoders handle providers, links, list, and test", async () => {
+test("notification channels API decoders handle providers, links, webhooks, list, rotate, and test", async () => {
   const channelId = crypto.randomUUID();
+  const webhookId = crypto.randomUUID();
   const linkId = crypto.randomUUID();
   const spaceId = crypto.randomUUID();
   const fetcher = spyOn(globalThis, "fetch")
@@ -133,8 +136,21 @@ test("notification channels API decoders handle providers, links, list, and test
         {
           kind: "telegram",
           configured: true,
-          bot_username: "unidone_bot",
-          bot_name: "Unidone",
+          setup_mode: "link",
+          details: {
+            provider: "telegram",
+            bot_username: "unidone_bot",
+            bot_name: "Unidone",
+          },
+        },
+        {
+          kind: "webhook",
+          configured: true,
+          setup_mode: "direct",
+          details: {
+            provider: "webhook",
+            allow_http: false,
+          },
         },
       ]),
     )
@@ -151,6 +167,27 @@ test("notification channels API decoders handle providers, links, list, and test
       }),
     )
     .mockResolvedValueOnce(
+      Response.json({
+        id: webhookId,
+        kind: "webhook",
+        space_id: spaceId,
+        project_id: null,
+        label: "CI Hook",
+        enabled: true,
+        events: ["tasks"],
+        metadata: {
+          provider: "webhook",
+          url: "https://hooks.example.com/unidone",
+          secret_hint: "whsec_…abcd",
+          timeout_secs: 10,
+        },
+        last_error: null,
+        last_delivered_at: null,
+        created_at: "2026-12-07T00:00:00Z",
+        signing_secret: "whsec_aaaa1111",
+      }),
+    )
+    .mockResolvedValueOnce(
       Response.json([
         {
           id: channelId,
@@ -160,21 +197,73 @@ test("notification channels API decoders handle providers, links, list, and test
           label: "Dev Chat · тема #12",
           enabled: true,
           events: ["tasks", "comments"],
-          chat_type: "supergroup",
-          chat_title: "Dev Chat",
-          chat_username: null,
-          message_thread_id: 12,
+          metadata: {
+            provider: "telegram",
+            chat_type: "supergroup",
+            chat_title: "Dev Chat",
+            chat_username: null,
+            message_thread_id: 12,
+          },
+          last_error: null,
+          last_delivered_at: null,
+          created_at: "2026-12-07T00:00:00Z",
+        },
+        {
+          id: webhookId,
+          kind: "webhook",
+          space_id: spaceId,
+          project_id: null,
+          label: "CI Hook",
+          enabled: true,
+          events: ["tasks"],
+          metadata: {
+            provider: "webhook",
+            url: "https://hooks.example.com/unidone",
+            secret_hint: "whsec_…abcd",
+            timeout_secs: 10,
+          },
           last_error: null,
           last_delivered_at: null,
           created_at: "2026-12-07T00:00:00Z",
         },
       ]),
     )
+    .mockResolvedValueOnce(
+      Response.json({
+        id: webhookId,
+        kind: "webhook",
+        space_id: spaceId,
+        project_id: null,
+        label: "CI Hook",
+        enabled: true,
+        events: ["tasks"],
+        metadata: {
+          provider: "webhook",
+          url: "https://hooks.example.com/v2",
+          secret_hint: "whsec_…9999",
+          timeout_secs: 10,
+        },
+        last_error: null,
+        last_delivered_at: null,
+        created_at: "2026-12-07T00:00:00Z",
+        signing_secret: "whsec_rotated_9999",
+      }),
+    )
     .mockResolvedValueOnce(Response.json({ ok: true, error: null }));
 
   try {
     const providers = await listChannelProviders("actor");
-    expect(providers[0]?.bot_username).toBe("unidone_bot");
+    expect(providers[0]?.details).toEqual({
+      provider: "telegram",
+      bot_username: "unidone_bot",
+      bot_name: "Unidone",
+    });
+    expect(providers[1]?.kind).toBe("webhook");
+    expect(providers[1]?.setup_mode).toBe("direct");
+    expect(providers[1]?.details).toEqual({
+      provider: "webhook",
+      allow_http: false,
+    });
 
     const link = await createChannelLink("actor", {
       kind: "telegram",
@@ -183,8 +272,36 @@ test("notification channels API decoders handle providers, links, list, and test
     });
     expect(link.deep_link).toContain("startgroup=tg_abc");
 
+    const created = await createChannel("actor", {
+      kind: "webhook",
+      label: "CI Hook",
+      url: "https://hooks.example.com/unidone",
+      events: ["tasks"],
+      space_id: spaceId,
+    });
+    expect(created.signing_secret).toBe("whsec_aaaa1111");
+
     const channels = await listChannels("actor", undefined, { spaceId });
-    expect(channels[0]?.message_thread_id).toBe(12);
+    expect(channels).toHaveLength(2);
+    expect(channels[0]?.metadata).toEqual({
+      provider: "telegram",
+      chat_type: "supergroup",
+      chat_title: "Dev Chat",
+      chat_username: null,
+      message_thread_id: 12,
+    });
+    expect(channels[1]?.metadata).toEqual({
+      provider: "webhook",
+      url: "https://hooks.example.com/unidone",
+      secret_hint: "whsec_…abcd",
+      timeout_secs: 10,
+    });
+
+    const rotated = await updateChannel("actor", webhookId, {
+      url: "https://hooks.example.com/v2",
+      rotate_secret: true,
+    });
+    expect(rotated.signing_secret).toBe("whsec_rotated_9999");
 
     const delivery = await testChannel("actor", channelId);
     expect(delivery.ok).toBe(true);

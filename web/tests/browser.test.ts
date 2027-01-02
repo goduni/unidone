@@ -126,6 +126,11 @@ for (const [scenario, name, expected] of [
     "the task form searches members with pictures, cancels, selects and resets the assignee",
     "ok",
   ],
+  [
+    "webhook-channels",
+    "outgoing webhooks can be created, revealed once, tested, rotated, edited, and deleted without Telegram",
+    "ok",
+  ],
 ] as const)
   test.skipIf(!chrome)(
     name,

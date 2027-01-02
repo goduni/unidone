@@ -113,7 +113,7 @@ A secret single-use or multi-use code issued by a server administrator or space 
 
 **Notification channel**
 
-An external delivery destination (such as a Telegram private chat, group chat, forum topic, or channel) attached to either a user's personal inbox or a space/project team feed. Channels are linked via short-lived one-time pairing codes and delivered asynchronously through a provider-agnostic outbox with retries.
+An external delivery destination (such as a Telegram private chat, group chat, forum topic, channel, or an outgoing HTTPS webhook signed with HMAC-SHA256) attached to either a user's personal inbox or a space/project team feed. Channels are connected either via short-lived one-time pairing codes or direct configuration, and delivered asynchronously through a provider-agnostic outbox with retries.
 
 **Service account**
 
