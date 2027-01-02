@@ -12,6 +12,7 @@ export function CreateTask({
   project,
   board,
   column,
+  initialTitle,
   close,
   reload,
   created,
@@ -19,6 +20,7 @@ export function CreateTask({
   project: string;
   board: string;
   column: string | undefined;
+  initialTitle?: string | undefined;
   close: () => void;
   reload: () => void;
   created?: (id: string) => void;
@@ -37,6 +39,7 @@ export function CreateTask({
             projectPath={project}
             boardId={board}
             columnId={column}
+            initialTitle={initialTitle}
             created={created}
             context={context}
             done={() => {

@@ -32,6 +32,11 @@ for (const [scenario, name, expected] of [
     "ok",
   ],
   [
+    "quick-add",
+    "kanban quick-add creates multiple tasks inline with Enter, handles Escape and full form handoff, and hides in read-only mode",
+    "ok",
+  ],
+  [
     "avatar-crop",
     "uploading a photo preserves the chosen crop through the creation form",
     "ok",

@@ -78,8 +78,15 @@ img.resource-symbol {
   .board-actions button,
   .reminder-actions > button,
   .picker-menu .picker-option,
-  .quick-results a {
+  .quick-results a,
+  .kanban .add-row,
+  .quick-add-actions button,
+  .quick-add-expand {
     min-height: 44px;
+  }
+  .quick-add-input {
+    min-height: 44px;
+    font-size: 16px;
   }
   .issue .file-bar button,
   .reminder-actions > button {
