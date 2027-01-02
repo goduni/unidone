@@ -1,9 +1,10 @@
-import type { Task } from "../../src/features/tasks/model";
+import type { TaskDetail } from "../../src/features/tasks/model";
 
 export function taskApi() {
-  const project = "/api/spaces/s/projects/p",
+  const space = "/api/spaces/s",
+    project = space + "/projects/p",
     endpoint = project + "/tasks/1";
-  const item: Task = {
+  const item: TaskDetail = {
     id: "1",
     title: "Первое название",
     reference: "DS-1",
@@ -19,6 +20,8 @@ export function taskApi() {
     assignee_id: null,
     due_at: null,
     is_complete: false,
+    parent: null,
+    children: [],
   };
   const board = {
     id: "b",
@@ -29,7 +32,8 @@ export function taskApi() {
     ],
   };
   return async (r: Request) => {
-    const path = new URL(r.url).pathname;
+    const parsed = new URL(r.url);
+    const path = parsed.pathname;
     if (r.method === "PATCH" && path === endpoint) {
       const change: unknown = await r.json();
       if (
@@ -48,7 +52,17 @@ export function taskApi() {
           { ...item, child_count: 0, cover_id: null, cover_name: null },
         ]);
       if (path === endpoint) return Response.json(item);
-      if (path === project + "/tasks") return Response.json([item]);
+      if (path === space + "/task-references") return Response.json([]);
+      if (path === space + "/task-search")
+        return Response.json([
+          {
+            id: item.id,
+            reference: item.reference,
+            title: item.title,
+            project_id: "p",
+            project_name: "Проект",
+          },
+        ]);
       if (path === project + "/boards") return Response.json([board]);
       if (path === project + "/boards/" + board.id) return Response.json(board);
       if (path === project + "/labels") return Response.json([]);

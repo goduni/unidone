@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ApiError, api } from "../../shared/http";
+import { api } from "../../shared/http";
 import { tr as translate, useTr } from "../../shared/i18n";
-import { bool, object, str } from "../../shared/decode";
+import { bool, list, object, str } from "../../shared/decode";
 import { Markdown } from "../../shared/markdown";
 import { projectMemberPath } from "../../shared/profile";
 import { PersonMention, StatusMark } from "../../shared/ui";
-import type { ProjectData, Task } from "./model";
+import type { ProjectMeta, Task } from "./model";
 
 export type TaskRefTarget = Pick<
   Task,
@@ -14,7 +14,7 @@ export type TaskRefTarget = Pick<
 
 export type RichTextContext = {
   project: string;
-  people: ProjectData["people"];
+  people: ProjectMeta["people"];
   tasks: TaskRefTarget[];
   columnsById?: ReadonlyMap<string, string> | undefined;
 };
@@ -44,15 +44,34 @@ const referenceHit = object({
 
 const CACHE_TTL_MS = 30_000;
 const CACHE_MAX_SIZE = 200;
+const BATCH_SIZE = 50;
+const MAX_TASK_NUMBER = 18446744073709551615n;
 const resolvedCache = new Map<
   string,
   { value: ResolvedSpaceTask | null; expiresAt: number }
 >();
 const inFlight = new Map<string, Promise<LookupResult>>();
+const pendingBatches = new Map<
+  string,
+  Map<string, (result: LookupResult) => void>
+>();
 
 function spacePathFromProject(project: string) {
   const index = project.indexOf("/projects/");
   return index > 0 ? project.slice(0, index) : null;
+}
+
+function isValidTaskReference(reference: string) {
+  const dash = reference.lastIndexOf("-");
+  if (dash <= 0) return false;
+  const digits = reference.slice(dash + 1);
+  if (digits.length > 20) return false;
+  try {
+    const num = BigInt(digits);
+    return num > 0n && num <= MAX_TASK_NUMBER;
+  } catch {
+    return false;
+  }
 }
 
 function storeCached(key: string, value: ResolvedSpaceTask | null) {
@@ -61,6 +80,43 @@ function storeCached(key: string, value: ResolvedSpaceTask | null) {
     if (oldest !== undefined) resolvedCache.delete(oldest);
   }
   resolvedCache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+async function flushSpaceBatch(spacePath: string) {
+  const batch = pendingBatches.get(spacePath);
+  if (!batch) return;
+  pendingBatches.delete(spacePath);
+  const queued = [...batch.entries()];
+  for (let start = 0; start < queued.length; start += BATCH_SIZE) {
+    const chunk = queued.slice(start, start + BATCH_SIZE);
+    const keys = chunk.map(([ref]) => ref).join(",");
+    const query = new URLSearchParams({ keys });
+    try {
+      const raw = await api("/api" + spacePath + "/task-references?" + query);
+      const hits = list(referenceHit)(raw);
+      const foundByRef = new Map(
+        hits.map((hit) => [hit.reference.toUpperCase(), hit]),
+      );
+      for (const [ref, resolve] of chunk) {
+        const cacheKey = spacePath + "::" + ref;
+        inFlight.delete(cacheKey);
+        const found = foundByRef.get(ref.toUpperCase()) ?? null;
+        storeCached(cacheKey, found);
+        resolve(
+          found ? { status: "found", task: found } : { status: "missing" },
+        );
+      }
+    } catch (cause) {
+      const message =
+        cause instanceof Error
+          ? cause.message
+          : translate("Не удалось загрузить задачу.", "Could not load task.");
+      for (const [ref, resolve] of chunk) {
+        inFlight.delete(spacePath + "::" + ref);
+        resolve({ status: "error", message });
+      }
+    }
+  }
 }
 
 function lookupSpaceTask(
@@ -80,32 +136,17 @@ function lookupSpaceTask(
 
   let pending = inFlight.get(cacheKey);
   if (!pending) {
-    const query = new URLSearchParams({ key: reference });
-    pending = api("/api" + spacePath + "/task-reference?" + query)
-      .then((raw): LookupResult => {
-        const task = referenceHit(raw);
-        storeCached(cacheKey, task);
-        return { status: "found", task };
-      })
-      .catch((cause): LookupResult => {
-        if (cause instanceof ApiError && cause.status === 404) {
-          storeCached(cacheKey, null);
-          return { status: "missing" };
-        }
-        return {
-          status: "error",
-          message:
-            cause instanceof Error
-              ? cause.message
-              : translate(
-                  "Не удалось загрузить задачу.",
-                  "Could not load task.",
-                ),
-        };
-      })
-      .finally(() => {
-        inFlight.delete(cacheKey);
-      });
+    pending = new Promise<LookupResult>((resolve) => {
+      let batch = pendingBatches.get(spacePath);
+      if (!batch) {
+        batch = new Map();
+        pendingBatches.set(spacePath, batch);
+        queueMicrotask(() => {
+          void flushSpaceBatch(spacePath);
+        });
+      }
+      batch.set(reference, resolve);
+    });
     inFlight.set(cacheKey, pending);
   }
   return pending;
@@ -214,29 +255,23 @@ export function TaskRichText({
   className?: string | undefined;
 }) {
   const { project, people, tasks, columnsById } = context;
-  const { byLogin, allRecipientsKnown, tasksByRef, projectPrefix, spacePath } =
-    useMemo(() => {
-      const mentioned = mentionIds ? new Set(mentionIds) : null;
-      const loginMap = new Map(
-        people
-          .filter((person) =>
-            mentioned ? mentioned.has(person.user_id) : person.is_active,
-          )
-          .map((person) => [person.login.toLowerCase(), person]),
-      );
-      const refMap = new Map(tasks.map((entry) => [entry.reference, entry]));
-      const firstRef = tasks[0]?.reference;
-      const prefix = firstRef
-        ? firstRef.slice(0, firstRef.lastIndexOf("-"))
-        : null;
-      return {
-        byLogin: loginMap,
-        allRecipientsKnown: mentioned ? mentioned.size === loginMap.size : true,
-        tasksByRef: refMap,
-        projectPrefix: prefix,
-        spacePath: spacePathFromProject(project),
-      };
-    }, [people, mentionIds, tasks, project]);
+  const { byLogin, allRecipientsKnown, tasksByRef, spacePath } = useMemo(() => {
+    const mentioned = mentionIds ? new Set(mentionIds) : null;
+    const loginMap = new Map(
+      people
+        .filter((person) =>
+          mentioned ? mentioned.has(person.user_id) : person.is_active,
+        )
+        .map((person) => [person.login.toLowerCase(), person]),
+    );
+    const refMap = new Map(tasks.map((entry) => [entry.reference, entry]));
+    return {
+      byLogin: loginMap,
+      allRecipientsKnown: mentioned ? mentioned.size === loginMap.size : true,
+      tasksByRef: refMap,
+      spacePath: spacePathFromProject(project),
+    };
+  }, [people, mentionIds, tasks, project]);
 
   function renderText(segment: string, keyPrefix: string): ReactNode {
     const parts: ReactNode[] = [];
@@ -284,12 +319,7 @@ export function TaskRichText({
               isComplete={local.is_complete}
             />,
           );
-        } else if (spacePath) {
-          const refPrefix = taskKeyToken.slice(
-            0,
-            taskKeyToken.lastIndexOf("-"),
-          );
-          if (projectPrefix && refPrefix === projectPrefix) continue;
+        } else if (spacePath && isValidTaskReference(taskKeyToken)) {
           if (start > end) parts.push(segment.slice(end, start));
           end = start + taskKeyToken.length;
           parts.push(

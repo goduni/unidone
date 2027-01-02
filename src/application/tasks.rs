@@ -4,12 +4,12 @@ mod listing;
 pub(crate) use activity::{ActivityEvent, ActivityPage, ActivityPageRequest, TaskActivity};
 pub(crate) use listing::{
     BoardTask, DeadlineScope, DeadlineTask, DeadlineTaskList, HitSearch, MyTaskList, MyTasksFilter,
-    SearchHit, TaskReferenceHit, TaskSort,
+    RelatedTask, SearchHit, TaskDetail, TaskReferenceHit, TaskSort,
 };
 mod model;
 mod store;
 
-pub(crate) use key::TaskKey;
+pub(crate) use key::{OwnedTaskKey, TaskKey};
 pub(crate) use model::{
     BulkEditOutcome, BulkEditTarget, BulkEditTasks, BulkLabelEdit, ColumnMove, CreateTask,
     EditTask, MAX_BULK_TASKS, SEARCH_PAGE_SIZE, TaskIds, TaskSearch, TaskView,

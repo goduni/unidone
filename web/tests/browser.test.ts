@@ -117,6 +117,11 @@ for (const [scenario, name, expected] of [
     "Новое название",
   ],
   [
+    "task-details-perf",
+    "task details, SSE reloads and parent selection never load all project tasks",
+    "ok",
+  ],
+  [
     "comment-mention",
     "native comment suggestions replace the token at the caret and stay dismissed",
     "ok",

@@ -125,7 +125,8 @@ browser.fetch = async (url, init) => {
   )
     return Response.json(tasks);
   for (const t of tasks) {
-    if (raw === "/api" + project + "/tasks/" + t.id) return Response.json(t);
+    if (raw === "/api" + project + "/tasks/" + t.id)
+      return Response.json({ ...t, parent: null, children: [] });
     if (raw === "/api" + project + "/tasks/" + t.id + "/comments")
       return Response.json({ comments: [], next_cursor: null });
     if (raw === "/api" + project + "/tasks/" + t.id + "/attachments")

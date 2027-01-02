@@ -16,8 +16,8 @@ use crate::application::{
     tasks::{
         ActivityPage, ActivityPageRequest, BoardTask, BulkEditOutcome, BulkEditTasks, CreateTask,
         DeadlineScope, DeadlineTask, DeadlineTaskList, EditTask, HitSearch, MyTaskList,
-        MyTasksFilter, SearchHit, TaskKey, TaskReferenceHit, TaskSearch, TaskStore, TaskView,
-        require_writer,
+        MyTasksFilter, OwnedTaskKey, SearchHit, TaskDetail, TaskKey, TaskReferenceHit, TaskSearch,
+        TaskStore, TaskView, require_writer,
     },
 };
 use async_trait::async_trait;
@@ -33,11 +33,11 @@ impl PgTasks {
         &self,
         access: ProjectAccess,
         id: Uuid,
-    ) -> Result<Write, ProjectFailure> {
+    ) -> Result<(Write, Option<Uuid>), ProjectFailure> {
         let mut tx = access::shared(&self.pool, access).await?;
         require_writer(&projects::one(&mut tx, access).await?)?;
-        read::lock(&mut tx, access.project, id).await?;
-        Ok(tx)
+        let parent_id = read::lock(&mut tx, access.project, id).await?;
+        Ok((tx, parent_id))
     }
 
     pub(crate) const fn new(pool: PgPool, events: LiveHub) -> Self {
@@ -145,9 +145,19 @@ impl TaskStore for PgTasks {
         access::verify_visible_project(&self.pool, access).await?;
         read::search(&self.pool, access.project, filter).await
     }
-    async fn get(&self, access: ProjectAccess, id: Uuid) -> Result<TaskView, ProjectFailure> {
+    async fn detail(&self, access: ProjectAccess, id: Uuid) -> Result<TaskDetail, ProjectFailure> {
         access::verify_visible_project(&self.pool, access).await?;
-        read::one(&self.pool, access.project, id).await
+        let task = read::one(&self.pool, access.project, id).await?;
+        let parent = match task.parent_id {
+            Some(parent_id) => read::related_one(&self.pool, access.project, parent_id).await?,
+            None => None,
+        };
+        let children = read::children(&self.pool, access.project, id).await?;
+        Ok(TaskDetail {
+            task,
+            parent,
+            children,
+        })
     }
     async fn create(
         &self,
@@ -161,6 +171,10 @@ impl TaskStore for PgTasks {
         access::commit(tx).await?;
         self.events
             .task_changed(access.scope.space, access.project, id);
+        if let Some(parent_id) = task.parent_id {
+            self.events
+                .task_changed(access.scope.space, access.project, parent_id);
+        }
         Ok(task)
     }
     async fn edit(
@@ -174,7 +188,7 @@ impl TaskStore for PgTasks {
         if input.changes_order() {
             lock_task_board(&mut tx, access.project, id).await?;
         }
-        read::lock(&mut tx, access.project, id).await?;
+        let _ = read::lock(&mut tx, access.project, id).await?;
         let task = read::one(&mut *tx, access.project, id).await?;
         write::edit(&mut tx, access.scope.actor, task, input).await?;
         let updated = read::one(&mut *tx, access.project, id).await?;
@@ -202,19 +216,23 @@ impl TaskStore for PgTasks {
         id: Uuid,
         deletion: Deletion,
     ) -> Result<(), ProjectFailure> {
-        let mut tx = match deletion {
+        let (mut tx, parent_id) = match deletion {
             Deletion::Empty => self.lock_for_edit(access, id).await?,
             Deletion::WithContents => {
                 let (mut tx, visible) = access::exclusive(&self.pool, access).await?;
                 require_writer(&visible)?;
-                read::lock(&mut tx, access.project, id).await?;
-                tx
+                let parent_id = read::lock(&mut tx, access.project, id).await?;
+                (tx, parent_id)
             }
         };
         write::delete(&mut tx, access, id, deletion).await?;
         access::commit(tx).await?;
         self.events
             .task_changed(access.scope.space, access.project, id);
+        if let Some(parent) = parent_id {
+            self.events
+                .task_changed(access.scope.space, access.project, parent);
+        }
         Ok(())
     }
     async fn activity(
@@ -252,6 +270,14 @@ impl TaskStore for PgTasks {
         .await
         .map_err(ProjectFailure::storage("find task by reference"))?
         .ok_or(ProjectFailure::TaskUnavailable)
+    }
+    async fn by_references(
+        &self,
+        access: SpaceAccess,
+        keys: &[OwnedTaskKey],
+    ) -> Result<Vec<TaskReferenceHit>, ProjectFailure> {
+        access::verify_in_space(&self.pool, access).await?;
+        read::by_references(&self.pool, access, keys).await
     }
     async fn deadlines(
         &self,

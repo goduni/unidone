@@ -8,8 +8,8 @@ use crate::application::{
     projects::ProjectFailure,
     tasks::{
         ActivityPage, ActivityPageRequest, BoardTask, BulkEditOutcome, DeadlineScope,
-        DeadlineTaskList, HitSearch, MyTaskList, MyTasksFilter, SearchHit, SharedTasks, TaskKey,
-        TaskReferenceHit, TaskSort,
+        DeadlineTaskList, HitSearch, MyTaskList, MyTasksFilter, OwnedTaskKey, SearchHit,
+        SharedTasks, TaskKey, TaskReferenceHit, TaskSort,
     },
 };
 use crate::presentation::task_changes::TaskChanges;
@@ -20,7 +20,7 @@ use axum::{
     routing::{get, post},
 };
 use input::{BulkEdit, Create};
-use response::TaskResponse;
+use response::{TaskDetailResponse, TaskResponse};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -57,6 +57,7 @@ fn listing_routes(store: SharedTasks) -> Router<Auth> {
         .route("/api/my-tasks", get(my_tasks))
         .route("/api/spaces/{space}/task-search", search)
         .route("/api/spaces/{space}/task-reference", get(by_reference))
+        .route("/api/spaces/{space}/task-references", get(by_references))
         .route(
             "/api/spaces/{space}/projects/{project}/boards/{board}/tasks",
             get(board_rows),
@@ -152,10 +153,10 @@ async fn one(
     Extension(store): Extension<SharedTasks>,
     actor: CurrentAccount,
     Path(path): Path<TaskPath>,
-) -> Result<Json<TaskResponse>, ProjectFailure> {
+) -> Result<Json<TaskDetailResponse>, ProjectFailure> {
     Ok(Json(
         store
-            .get(actor.project_access(path.space, path.project), path.task)
+            .detail(actor.project_access(path.space, path.project), path.task)
             .await?
             .into(),
     ))
@@ -217,6 +218,22 @@ async fn by_reference(
 ) -> Result<Json<TaskReferenceHit>, ProjectFailure> {
     let key = TaskKey::parse(&query.key, "key")?;
     Ok(Json(store.by_reference(actor.access(space), &key).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferencesQuery {
+    keys: String,
+}
+
+async fn by_references(
+    Extension(store): Extension<SharedTasks>,
+    actor: CurrentAccount,
+    Path(space): Path<Uuid>,
+    Query(query): Query<ReferencesQuery>,
+) -> Result<Json<Vec<TaskReferenceHit>>, ProjectFailure> {
+    let keys = OwnedTaskKey::parse_list(&query.keys, "keys")?;
+    Ok(Json(store.by_references(actor.access(space), &keys).await?))
 }
 
 #[derive(Deserialize, Default)]

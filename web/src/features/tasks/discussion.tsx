@@ -40,7 +40,7 @@ import {
   type TaskRefTarget,
 } from "./rich-text";
 import { useCheckboxToggle } from "./use-checkbox-toggle";
-import type { ProjectData } from "./model";
+import type { ProjectMeta } from "./model";
 type Change =
   | { type: "create" | "edit"; item: Comment }
   | { type: "react"; id: string; reactions: CommentReaction[] }
@@ -49,7 +49,7 @@ type Context = {
   drafts: Map<string, CommentDraft>;
   path: string;
   project: string;
-  people: ProjectData["people"];
+  people: ProjectMeta["people"];
   richText: RichTextContext;
   changed: (event: Change) => void;
 };
@@ -374,7 +374,7 @@ function CommentRow({
 type DiscussionProps = {
   path: string;
   project: string;
-  people: ProjectData["people"];
+  people: ProjectMeta["people"];
   count: number;
   taskId?: string | undefined;
   tasks?: TaskRefTarget[] | undefined;
