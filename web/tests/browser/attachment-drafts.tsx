@@ -33,6 +33,8 @@ async function check() {
   const direct = await element<HTMLInputElement>(
     ".attach-file input[type=file]",
   );
+  if (!direct.multiple)
+    throw Error("Task file input does not enable multiple selection");
   const content = "<strong>Локальный черновик</strong>";
   const text = new File([content], "заметки.txt", { type: "text/plain" });
   const image = new File(
@@ -45,38 +47,11 @@ async function check() {
     "фото.gif",
     { type: "image/gif" },
   );
-  select(direct, text);
-  (
-    await element<HTMLButtonElement>(
-      '.attach-file button[aria-label="Предпросмотр заметки.txt"]',
-    )
-  ).click();
-  const excerpt = await element("dialog[open] pre");
-  if (excerpt.textContent !== content || excerpt.children.length)
-    throw Error("Text preview did not display literal file contents");
-  (
-    await element<HTMLButtonElement>(
-      'dialog[open] button[aria-label="Закрыть"]',
-    )
-  ).click();
-  select(direct, image);
-  const picture = await element<HTMLImageElement>(
-    ".attach-file .draft-symbol img",
-  );
-  await picture.decode();
-  (
-    await element<HTMLButtonElement>(
-      '.attach-file button[aria-label="Убрать фото.gif"]',
-    )
-  ).click();
+
+  // Comment drafts remain staged locally before submit and never start an upload on preview.
   const comment = await element<HTMLInputElement>(
     ".comment-composer input[type=file]",
   );
-  if (
-    direct.files?.length ||
-    document.querySelector(".attach-file .draft-attachment")
-  )
-    throw Error("Removed task attachment remained selected");
   select(comment, image);
   const composer = comment.closest(".comment-composer")!;
   const transfer = new DataTransfer();
@@ -126,20 +101,28 @@ async function check() {
   ).click();
   if (
     (await element("dialog[open] pre")).textContent !== content ||
-    document.querySelectorAll(".queued-files li").length !== 1
+    document.querySelectorAll(".comment-composer .queued-files li").length !== 1
   )
     throw Error("Removing the first file changed the remaining attachment");
+  (
+    await element<HTMLButtonElement>(
+      'dialog[open] button[aria-label="Закрыть"]',
+    )
+  ).click();
   if (
     performance
       .getEntriesByType("resource")
       .some((entry) => entry.name.includes("/attachments/uploads"))
   )
-    throw Error("Preview started an upload");
+    throw Error("Comment preview started an upload");
+
+  // Task file selection starts a 1-step upload immediately, while still allowing local preview and cancel while in flight.
   Object.defineProperty(URL, "parse", { value: undefined, configurable: true });
   const original = window.fetch.bind(window);
   const browser: Window = window;
   let stored = "",
-    published = false;
+    published = false,
+    holdImage = true;
   const file = {
     id: "uploaded",
     file_name: text.name,
@@ -147,12 +130,23 @@ async function check() {
     size_bytes: text.size,
   };
   browser.fetch = async (url, init) => {
-    if (String(url).endsWith("/attachments/uploads"))
+    if (String(url).endsWith("/attachments/uploads")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        file_name?: string;
+      };
+      if (body.file_name === image.name && holdImage) {
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        });
+      }
       return Response.json({
         id: "ticket",
         url: location.origin + "/test-storage",
         headers: {},
       });
+    }
     if (
       String(url).endsWith("/test-storage") &&
       init?.method === "PUT" &&
@@ -169,13 +163,36 @@ async function check() {
       return Response.json([file]);
     return original(url, init);
   };
-  select(direct, text);
+
+  // Preview and cancel an in-flight task upload.
+  select(direct, image);
+  const picture = await element<HTMLImageElement>(
+    ".attach-file .draft-symbol img",
+  );
+  await picture.decode();
   (
-    await element<HTMLButtonElement>(".attach-file button[type=submit]")
+    await element<HTMLButtonElement>(
+      '.attach-file button[aria-label="Отменить загрузку фото.gif"]',
+    )
   ).click();
-  await element(".attachment-item a[download]");
+  for (let i = 0; i < 80; i++) {
+    if (!document.querySelector(".attach-file .draft-attachment")) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  if (
+    direct.files?.length ||
+    document.querySelector(".attach-file .draft-attachment")
+  )
+    throw Error("Canceled task upload remained visible");
+  holdImage = false;
+
+  // Selecting a task file uploads and confirms automatically in one step without URL.parse.
+  select(direct, text);
+  await element(".task-files .attachment-item a[download]");
   if (!published)
-    throw Error("File was not stored and confirmed without URL.parse");
+    throw Error(
+      "File was not stored and confirmed in one step without URL.parse",
+    );
   return "ok";
 }
 void check().then(

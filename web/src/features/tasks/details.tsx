@@ -7,7 +7,7 @@ import {
   taskChoice,
 } from "./choices";
 import { SearchField } from "../../shared/controls";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { InlineField } from "../../shared/inline-field";
 import { api, write } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
@@ -39,7 +39,7 @@ import { Discussion } from "./discussion";
 import { TaskDescription } from "./description";
 import { instant, localInput, useCurrentMinute } from "../../shared/date";
 import { TaskDeadline } from "./deadline";
-import { Files } from "./files";
+import { Files, type TaskFilesHandle } from "./files";
 import { boardReturnHref } from "./board-query";
 
 export function TaskLink({
@@ -74,6 +74,7 @@ export function TaskDetails({
   const now = useCurrentMinute();
   const [deleting, setDeleting] = useState(false);
   const [labelBusy, setLabelBusy] = useState(false);
+  const filesRef = useRef<TaskFilesHandle>(null);
   const path = project + "/tasks/" + id;
   const projectId = project.split("/projects/")[1];
   const data = useRead(
@@ -321,6 +322,11 @@ export function TaskDetails({
                 writable={writable}
                 context={richText}
                 save={(description) => patch({ description })}
+                onAttachFiles={
+                  writable
+                    ? (files) => filesRef.current?.addFiles(files)
+                    : undefined
+                }
               />
               {parent && (
                 <p>
@@ -343,7 +349,7 @@ export function TaskDetails({
                   </ul>
                 </section>
               )}
-              <Files path={path} writable={writable} />
+              <Files path={path} writable={writable} uploadRef={filesRef} />
               <Discussion
                 taskId={id}
                 project={project}

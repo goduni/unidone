@@ -6,17 +6,20 @@ import { useMarkdownTextarea } from "../../shared/use-markdown-textarea";
 import { Button, Feedback, IconButton } from "../../shared/ui";
 import { TaskRichText, type RichTextContext } from "./rich-text";
 import { useCheckboxToggle } from "./use-checkbox-toggle";
+import { clipboardFiles, markPasteHandled } from "./files";
 
 export function TaskDescription({
   value,
   writable,
   context,
   save,
+  onAttachFiles,
 }: {
   value: string | null;
   writable: boolean;
   context: RichTextContext;
   save: (next: string | null) => Promise<void>;
+  onAttachFiles?: ((files: File[]) => void) | undefined;
 }) {
   const { tr } = useTr();
   const [editing, setEditing] = useState(false);
@@ -98,6 +101,20 @@ export function TaskDescription({
         onSubmit={(e) => {
           e.preventDefault();
           void commitEdit();
+        }}
+        onPaste={(e) => {
+          if (
+            onAttachFiles &&
+            !e.defaultPrevented &&
+            !e.clipboardData.getData("text/plain")
+          ) {
+            const files = clipboardFiles(e.clipboardData);
+            if (files.length) {
+              e.preventDefault();
+              markPasteHandled(e.nativeEvent);
+              onAttachFiles(files);
+            }
+          }
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return;

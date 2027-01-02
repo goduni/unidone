@@ -47,15 +47,23 @@ export async function api(
   const text = await response.text();
   return text ? JSON.parse(text) : undefined;
 }
-export function write(path: string, method: string, body?: unknown) {
+export function write(
+  path: string,
+  method: string,
+  body?: unknown,
+  signal?: AbortSignal,
+) {
   return api(
     path,
     body === undefined
-      ? { method }
+      ? signal
+        ? { method, signal }
+        : { method }
       : {
           method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
+          ...(signal ? { signal } : {}),
         },
   );
 }

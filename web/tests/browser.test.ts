@@ -138,7 +138,12 @@ for (const [scenario, name, expected] of [
   ],
   [
     "attachment-drafts",
-    "task and comment attachments can be inspected, replaced and removed before upload",
+    "comment drafts preview locally before upload and task files upload in one step with cancel",
+    "ok",
+  ],
+  [
+    "task-files-parity",
+    "task files support multi-upload, drag-and-drop, retry preserving upload_id, cancel and isolated Ctrl+V paste",
     "ok",
   ],
   [

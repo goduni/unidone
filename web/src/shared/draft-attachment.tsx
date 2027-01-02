@@ -178,9 +178,11 @@ function DraftLabel({
 export function DraftAttachment({
   file,
   remove,
+  removeLabel,
 }: {
   file: File;
   remove?: (() => void) | undefined;
+  removeLabel?: string | undefined;
 }) {
   const { tr } = useTr();
   const kind = previewKind(file);
@@ -212,7 +214,10 @@ export function DraftAttachment({
       )}
       {remove && (
         <IconButton
-          label={tr("Убрать {name}", "Remove {name}", { name: file.name })}
+          label={
+            removeLabel ??
+            tr("Убрать {name}", "Remove {name}", { name: file.name })
+          }
           icon="close"
           onClick={remove}
         />
