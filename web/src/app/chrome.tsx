@@ -10,6 +10,7 @@ import { Result, useRead } from "../shared/read";
 import { Avatar, Brand, Icon, IconButton, type IconName } from "../shared/ui";
 import { LocaleSwitch, useTr, type Locale } from "../shared/i18n";
 
+import { isMacPlatform } from "../shared/hotkeys";
 import { Theme } from "../shared/theme";
 function NavLink({
   icon,
@@ -315,18 +316,19 @@ function ProjectLinks({
 }
 function SearchTrigger({ open }: { open: () => void }) {
   const { tr } = useTr();
+  const label = tr("Поиск и команды", "Search & commands");
   return (
     <button
       type="button"
-      aria-label={tr("Поиск задач", "Search tasks")}
-      title={tr("Поиск задач", "Search tasks")}
+      aria-label={label}
+      title={label}
       className="search-box"
       data-tour-anchor="search"
       onClick={open}
     >
       <Icon name="search" />
-      <span>{tr("Поиск задач", "Search tasks")}</span>
-      <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+      <span>{label}</span>
+      <kbd>{isMacPlatform() ? "⌘ K" : "Ctrl K"}</kbd>
     </button>
   );
 }

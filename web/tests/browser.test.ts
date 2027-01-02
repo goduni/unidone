@@ -137,6 +137,11 @@ for (const [scenario, name, expected] of [
     "ok",
   ],
   [
+    "command-palette-and-hotkeys",
+    "command palette navigates across projects, views and actions and board hotkeys respect editable fields and RU layout",
+    "ok",
+  ],
+  [
     "attachment-drafts",
     "task and comment attachments can be inspected, replaced and removed before upload",
     "ok",

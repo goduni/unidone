@@ -10,6 +10,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import {
+  hasOpenOverlay,
+  isMacPlatform,
+  isTypingContext,
+  matchBoardShortcut,
+} from "../../shared/hotkeys";
 import { useCurrentMinute } from "../../shared/date";
 import { useLiveEvents } from "../../shared/events";
 import { useTr } from "../../shared/i18n";
@@ -119,6 +125,12 @@ type BoardProps = {
   boards: BoardInfo[];
   writable: boolean;
   view: TaskViewMode;
+  registerPaletteHandlers?:
+    | ((handlers: {
+        openCreateTask?: (() => void) | undefined;
+        openShortcutsHelp?: (() => void) | undefined;
+      }) => void)
+    | undefined;
   columnActions?:
     | {
         create: (name: string, isComplete: boolean) => Promise<string>;
@@ -151,6 +163,7 @@ export function BoardTasks({
   boards,
   writable,
   view,
+  registerPaletteHandlers,
   chooseBoard,
   createBoard,
   renderColumnSettings,
@@ -171,9 +184,9 @@ export function BoardTasks({
     data.reload,
   );
   const now = useCurrentMinute();
-  const [panel, setPanel] = useState<"create" | "filters" | "display" | null>(
-      null,
-    ),
+  const [panel, setPanel] = useState<
+      "create" | "filters" | "display" | "shortcuts" | null
+    >(null),
     [newColumn, setColumn] = useState<string>(),
     [newTitle, setNewTitle] = useState("");
   const [quickAdd, setQuickAdd] = useState<{
@@ -341,12 +354,12 @@ export function BoardTasks({
       deadline: false,
     }));
   };
-  const openCreate = (column?: string, title = "") => {
+  const openCreate = useCallback((column?: string, title = "") => {
     setColumn(column);
     setNewTitle(title);
     setQuickAdd(null);
     setPanel("create");
-  };
+  }, []);
   const boardView = view === "board",
     calendarView = view === "calendar",
     listView = view === "list",
@@ -356,6 +369,35 @@ export function BoardTasks({
     projectLinkLabel = projectAdmin
       ? tr("Управление проектом", "Project settings")
       : tr("О проекте", "About project");
+  const hasColumns = Boolean(current && current.columns.length > 0);
+  useEffect(() => {
+    if (!registerPaletteHandlers) return;
+    registerPaletteHandlers({
+      openCreateTask: writable && hasColumns ? () => openCreate() : undefined,
+      openShortcutsHelp: () => setPanel("shortcuts"),
+    });
+    return () => registerPaletteHandlers({});
+  }, [hasColumns, openCreate, registerPaletteHandlers, writable]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isTypingContext(event) || hasOpenOverlay()) return;
+      const action = matchBoardShortcut(event);
+      if (!action) return;
+      if (action === "create") {
+        if (!writable || !hasColumns) return;
+        event.preventDefault();
+        openCreate();
+      } else if (action === "filter") {
+        event.preventDefault();
+        setPanel("filters");
+      } else if (action === "help") {
+        event.preventDefault();
+        setPanel("shortcuts");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasColumns, openCreate, writable]);
   const canDragTasks =
     (boardView || listView) && writable && (current?.columns.length ?? 0) >= 1;
   const canDragColumns =
@@ -805,6 +847,105 @@ export function BoardTasks({
                     >
                       {tr("Сбросить", "Reset")}
                     </Button>
+                  </div>
+                </Dialog>
+              )}
+              {panel === "shortcuts" && (
+                <Dialog
+                  title={tr("Горячие клавиши", "Keyboard shortcuts")}
+                  close={() => setPanel(null)}
+                >
+                  <div className="shortcuts-dialog">
+                    <section className="shortcuts-section">
+                      <h3>{tr("Навигация", "Navigation")}</h3>
+                      <dl className="shortcuts-list">
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">
+                              {isMacPlatform() ? "⌘ K" : "Ctrl K"}
+                            </kbd>
+                          </dt>
+                          <dd>
+                            {tr(
+                              "Командная палитра: поиск задач, проекты, переходы и действия",
+                              "Command palette: search tasks, projects, navigation, and actions",
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                    </section>
+                    <section className="shortcuts-section">
+                      <h3>{tr("Доска и список", "Board & list")}</h3>
+                      <dl className="shortcuts-list">
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">c</kbd>
+                          </dt>
+                          <dd>
+                            {tr(
+                              "Создать новую задачу (при наличии прав записи)",
+                              "Create a new task (when write access is available)",
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">/</kbd>
+                          </dt>
+                          <dd>
+                            {tr(
+                              "Фокус на поиске и фильтрах доски",
+                              "Focus board search and filters",
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">?</kbd>
+                          </dt>
+                          <dd>
+                            {tr(
+                              "Показать эту шпаргалку",
+                              "Show this shortcuts guide",
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                    </section>
+                    <section className="shortcuts-section">
+                      <h3>{tr("В командной палитре", "In command palette")}</h3>
+                      <dl className="shortcuts-list">
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">↑</kbd>{" "}
+                            <kbd className="shortcut-key">↓</kbd>
+                          </dt>
+                          <dd>
+                            {tr(
+                              "Перемещение по секциям и результатам",
+                              "Move across sections and results",
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">Enter</kbd>
+                          </dt>
+                          <dd>
+                            {tr(
+                              "Открыть выбранный пункт или выполнить действие",
+                              "Open selected item or run action",
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>
+                            <kbd className="shortcut-key">Esc</kbd>
+                          </dt>
+                          <dd>{tr("Закрыть диалог", "Close dialog")}</dd>
+                        </div>
+                      </dl>
+                    </section>
                   </div>
                 </Dialog>
               )}

@@ -25,6 +25,10 @@ function input(field: HTMLInputElement, text: string) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 const options = () => document.querySelectorAll('dialog [role="option"]');
+const taskOptions = () =>
+  document.querySelectorAll('dialog [role="option"][data-kind="task"]');
+const commandOptions = () =>
+  document.querySelectorAll('dialog [role="option"]:not([data-kind="task"])');
 const more = () =>
   document.querySelector<HTMLAnchorElement>("dialog .all-search-results");
 async function open() {
@@ -51,9 +55,15 @@ async function check() {
   );
   let field = await open();
   await waitFor(
-    () => options().length === 50 && more(),
-    "Expected first fifty tasks and overflow link",
+    () => taskOptions().length === 50 && commandOptions().length > 0 && more(),
+    "Expected first fifty tasks, quick commands, and overflow link",
   );
+  if (
+    [...commandOptions()].some((el) =>
+      el.textContent?.includes("Администрирование"),
+    )
+  )
+    throw Error("Admin link shown to non-admin user");
   input(field, "верстка");
   await waitFor(
     () => options().length === 50 && !more(),
@@ -91,7 +101,7 @@ async function check() {
   );
   field = await open();
   await waitFor(
-    () => options().length === 50 && more(),
+    () => taskOptions().length === 50 && commandOptions().length > 0 && more(),
     "Missing space results",
   );
   input(field, "книга");
