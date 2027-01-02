@@ -49,6 +49,13 @@ impl EditTask {
         matches!(self.column_id, Field::Set(_)) || matches!(self.position, Field::Set(_))
     }
 
+    pub(crate) const fn target_column(&self) -> Option<Uuid> {
+        match (self.column_move, self.column_id) {
+            (ColumnMove::Any, Field::Set(id)) => Some(id),
+            _ => None,
+        }
+    }
+
     pub(crate) fn apply(
         self,
         work: &mut TaskWork,
@@ -244,5 +251,81 @@ impl CreateTask {
             draft,
             label_ids: self.label_ids,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ColumnMove, EditTask};
+    use crate::{
+        BoardColumn, Completion, TaskError, TaskPriority, application::field::Field,
+        domain::task::TaskWork,
+    };
+    use std::time::{Duration, UNIX_EPOCH};
+    use uuid::Uuid;
+
+    fn sample_work(board_id: Uuid, column_id: Uuid) -> TaskWork {
+        TaskWork {
+            title: String::from("Task"),
+            description: None,
+            board_id,
+            column_id,
+            position: 0,
+            priority: TaskPriority::None,
+            assignee_id: None,
+            due_at: None,
+            updated_at: UNIX_EPOCH,
+        }
+    }
+
+    fn move_edit(column_id: Uuid, column_move: ColumnMove) -> EditTask {
+        EditTask {
+            title: Field::Keep,
+            due_at: Field::Keep,
+            description: Field::Keep,
+            assignee_id: Field::Keep,
+            column_id: Field::Set(column_id),
+            column_move,
+            position: Field::Keep,
+            priority: Field::Keep,
+            label_ids: Field::Keep,
+        }
+    }
+
+    fn other_board_column(board_id: Uuid, column_id: Uuid) -> BoardColumn {
+        BoardColumn::from_parts(
+            column_id,
+            board_id,
+            String::from("Done"),
+            Completion::Complete,
+        )
+    }
+
+    #[test]
+    fn same_board_column_move_rejects_other_board() {
+        let (first_board, second_board) = (Uuid::new_v4(), Uuid::new_v4());
+        let (first_col, second_col) = (Uuid::new_v4(), Uuid::new_v4());
+        let destination = other_board_column(second_board, second_col);
+        let edit = move_edit(second_col, ColumnMove::Same);
+        assert_eq!(edit.target_column(), None);
+        let mut work = sample_work(first_board, first_col);
+        assert_eq!(
+            edit.apply(&mut work, Some(&destination), UNIX_EPOCH),
+            Err(TaskError::DifferentBoard)
+        );
+    }
+
+    #[test]
+    fn cross_board_column_move_updates_board_and_column() {
+        let (first_board, second_board) = (Uuid::new_v4(), Uuid::new_v4());
+        let (first_col, second_col) = (Uuid::new_v4(), Uuid::new_v4());
+        let destination = other_board_column(second_board, second_col);
+        let at = UNIX_EPOCH + Duration::from_secs(10);
+        let edit = move_edit(second_col, ColumnMove::Any);
+        assert_eq!(edit.target_column(), Some(second_col));
+        let mut work = sample_work(first_board, first_col);
+        edit.apply(&mut work, Some(&destination), at)
+            .expect("cross-board move succeeds");
+        assert_eq!((work.board_id, work.column_id), (second_board, second_col));
     }
 }

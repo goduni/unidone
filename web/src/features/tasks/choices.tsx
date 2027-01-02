@@ -91,6 +91,32 @@ export function columnChoices(
       leading: <StatusMark index={i} done={c.is_complete} />,
     }));
 }
+export function boardColumnChoices(
+  boards: ProjectData["boards"],
+  currentBoardId: string,
+  locale: Locale = getLocale(),
+): Choice[] {
+  return boards
+    .toSorted(
+      (a, b) =>
+        Number(b.id === currentBoardId) - Number(a.id === currentBoardId),
+    )
+    .flatMap((board) =>
+      columnChoices(board.columns).map((choice) => ({
+        ...choice,
+        group:
+          board.id === currentBoardId
+            ? tr(
+                "{name} · текущая",
+                "{name} · current",
+                { name: board.name },
+                locale,
+              )
+            : board.name,
+        groupId: board.id,
+      })),
+    );
+}
 export function taskChoice(t: TaskSummary): Choice {
   return { value: t.id, label: t.title, detail: t.reference };
 }

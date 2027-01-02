@@ -778,6 +778,7 @@ function ProjectPage({
             id={itemId}
             writable={!project.archived_at && project.role !== "observer"}
             removed={(id) => navigate(path + "/boards/" + id + "?view=list")}
+            duplicated={(next) => navigate(path + "/tasks/" + next)}
           />
         ) : !boardId && params.get("open") === "first" && items[0] ? (
           <Redirect

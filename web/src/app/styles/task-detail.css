@@ -31,11 +31,74 @@
 .issue-context {
   color: var(--text-muted);
   font-size: var(--type-meta);
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
 }
-.issue-context .delete-task {
+.issue-context > a {
+  min-width: 0;
+  max-width: 100%;
+}
+.task-key-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  transition:
+    background-color var(--ease-state),
+    border-color var(--ease-state),
+    color var(--ease-state);
+}
+.task-key-copy .task-key {
+  color: inherit;
+  font-size: var(--type-meta);
+}
+.task-key-copy svg {
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+.task-key-copy[data-copied] {
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 28%, var(--line));
+  background: var(--surface-subtle);
+}
+.task-key-copy[data-copied] svg {
+  opacity: 1;
+}
+.issue-copy-status {
+  color: var(--good);
+  font-size: var(--type-micro);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.issue-copy-status[data-error] {
+  color: var(--danger);
+}
+.issue-copy-status:empty {
+  display: none;
+}
+.issue-context-actions {
   margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+.issue-context .issue-action,
+.issue-context .delete-task {
   flex-shrink: 0;
   color: var(--text-muted);
+}
+.issue-context .issue-action[data-copied] {
+  color: var(--good);
+}
+.issue-heading > .feedback {
+  margin-top: var(--space-3);
 }
 .issue-settings > section {
   border-top: 1px solid var(--line);
@@ -44,6 +107,14 @@
 @media (hover: hover) {
   .issue-context a:hover {
     color: var(--text);
+  }
+  .task-key-copy:hover {
+    background: var(--hover);
+    border-color: var(--line);
+    color: var(--text);
+  }
+  .task-key-copy:hover svg {
+    opacity: 1;
   }
 }
 .issue-copy {

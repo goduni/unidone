@@ -97,6 +97,11 @@ for (const [scenario, name, expected] of [
     "Новое название",
   ],
   [
+    "task-card-actions",
+    "task details copy key and link, move across boards, and duplicate with permissions",
+    "ok",
+  ],
+  [
     "comment-mention",
     "native comment suggestions replace the token at the caret and stay dismissed",
     "ok",

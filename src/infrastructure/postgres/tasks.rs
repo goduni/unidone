@@ -43,16 +43,30 @@ impl PgTasks {
     }
 }
 
-async fn lock_task_board(tx: &mut Write, project: Uuid, id: Uuid) -> Result<(), ProjectFailure> {
-    let _ = sqlx::query_scalar::<_, Uuid>(
-        "SELECT b.id FROM boards b JOIN tasks t ON t.board_id = b.id
-         WHERE t.project_id = $1 AND t.id = $2 FOR UPDATE OF b",
-    )
-    .bind(project)
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(ProjectFailure::storage("lock task board for ordering"))?;
+const LOCK_EDIT_BOARDS: &str = "SELECT id FROM boards
+    WHERE project_id = $1
+      AND id IN (
+        SELECT board_id FROM tasks WHERE project_id = $1 AND id = $2
+        UNION
+        SELECT c.board_id FROM board_columns c
+        JOIN boards b ON b.id = c.board_id
+        WHERE b.project_id = $1 AND c.id = $3
+      )
+    ORDER BY id FOR UPDATE";
+
+async fn lock_edit_boards(
+    tx: &mut Write,
+    project: Uuid,
+    id: Uuid,
+    destination: Option<Uuid>,
+) -> Result<(), ProjectFailure> {
+    let _ = sqlx::query_scalar::<_, Uuid>(LOCK_EDIT_BOARDS)
+        .bind(project)
+        .bind(id)
+        .bind(destination)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(ProjectFailure::storage("lock task boards for ordering"))?;
     Ok(())
 }
 
@@ -166,7 +180,7 @@ impl TaskStore for PgTasks {
         let mut tx = access::shared(&self.pool, access).await?;
         require_writer(&projects::one(&mut tx, access).await?)?;
         if input.changes_order() {
-            lock_task_board(&mut tx, access.project, id).await?;
+            lock_edit_boards(&mut tx, access.project, id, input.target_column()).await?;
         }
         read::lock(&mut tx, access.project, id).await?;
         let task = read::one(&mut *tx, access.project, id).await?;

@@ -1,15 +1,16 @@
 import { Picker } from "../../shared/picker";
 import {
   assigneeChoices,
+  boardColumnChoices,
   columnChoices,
   filterPeople,
   priorityChoices,
   taskChoice,
 } from "./choices";
 import { SearchField } from "../../shared/controls";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { InlineField } from "../../shared/inline-field";
-import { api, write } from "../../shared/http";
+import { api, problem, write } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
 import { useRead, Result } from "../../shared/read";
 import { useLiveEvents } from "../../shared/events";
@@ -28,12 +29,13 @@ import {
 import { FormDialog } from "../../shared/form-dialog";
 import {
   assigneeLabel,
+  createTask,
   matchesTask,
   patchTask,
   projectData,
   task,
 } from "./model";
-import type { Task, TaskPatch } from "./model";
+import type { ProjectData, Task, TaskPatch } from "./model";
 import { LabelChips, PriorityBadge } from "./badges";
 import { Discussion } from "./discussion";
 import { TaskDescription } from "./description";
@@ -56,23 +58,60 @@ export function TaskLink({
     </a>
   );
 }
+async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to selection-based fallback when Clipboard API is unavailable.
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  area.style.pointerEvents = "none";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
 export function TaskDetails({
   project,
   id,
   writable,
   removed,
+  duplicated,
   extras,
 }: {
   project: string;
   id: string;
   writable: boolean;
   removed: (board: string) => void;
+  duplicated?: (taskId: string) => void;
   extras?: (item: Task) => ReactNode;
 }) {
   const { locale, tr } = useTr();
   const now = useCurrentMinute();
   const [deleting, setDeleting] = useState(false);
   const [labelBusy, setLabelBusy] = useState(false);
+  const [copied, setCopied] = useState<"key" | "link" | null>(null);
+  const [copyError, setCopyError] = useState("");
+  const [duplicating, setDuplicating] = useState(false);
+  const [duplicateError, setDuplicateError] = useState("");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const duplicatePending = useRef(false);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   const path = project + "/tasks/" + id;
   const projectId = project.split("/projects/")[1];
   const data = useRead(
@@ -116,12 +155,74 @@ export function TaskDetails({
 
         const columns =
           b?.columns.toSorted((a, z) => a.position - z.position) ?? [];
+        const multiBoard =
+          context.boards.filter((board) => board.columns.length > 0).length > 1;
+        const statusOptions = multiBoard
+          ? boardColumnChoices(context.boards, item.board_id, locale)
+          : columnChoices(columns);
         const index = columns.findIndex((c) => c.id === item.column_id),
           person = context.people.find((p) => p.user_id === item.assignee_id),
           who = assigneeLabel(item.assignee_id, person, locale);
         async function patch(changes: TaskPatch) {
           await patchTask(project, id, changes);
           data.reload();
+        }
+        async function copyValue(kind: "key" | "link", text: string) {
+          clearTimeout(copyTimer.current);
+          setCopyError("");
+          const ok = await writeClipboard(text);
+          if (ok) {
+            setCopied(kind);
+            copyTimer.current = setTimeout(() => setCopied(null), 2000);
+          } else {
+            setCopied(null);
+            setCopyError(
+              tr(
+                "Не удалось скопировать в буфер обмена.",
+                "Could not copy to clipboard.",
+              ),
+            );
+            copyTimer.current = setTimeout(() => setCopyError(""), 3000);
+          }
+        }
+        async function duplicateTask(
+          current: Task,
+          projectContext: ProjectData,
+        ) {
+          if (duplicatePending.current) return;
+          duplicatePending.current = true;
+          setDuplicating(true);
+          setDuplicateError("");
+          try {
+            const activeAssignee =
+              current.assignee_id &&
+              projectContext.people.some(
+                (member) =>
+                  member.user_id === current.assignee_id && member.is_active,
+              )
+                ? current.assignee_id
+                : null;
+            const created = await createTask(project, {
+              title: tr("Копия: {title}", "Copy of {title}", {
+                title: current.title,
+              }),
+              description: current.description,
+              board_id: current.board_id,
+              column_id: current.column_id,
+              priority: current.priority,
+              label_ids: [...current.label_ids],
+              assignee_id: activeAssignee,
+              due_at: null,
+              parent_id: current.parent_id,
+            });
+            if (duplicated) duplicated(created.id);
+            else data.reload();
+          } catch (cause) {
+            setDuplicateError(problem(cause));
+          } finally {
+            duplicatePending.current = false;
+            setDuplicating(false);
+          }
         }
         async function toggleLabel(labelId: string) {
           if (labelBusy) return;
@@ -144,17 +245,69 @@ export function TaskDetails({
                   {b?.name ?? tr("К доске", "Back to board")}
                 </a>
                 <span aria-hidden="true">/</span>
-                <span className="task-key">{item.reference}</span>
-                {writable && (
+                <button
+                  type="button"
+                  className="task-key-copy"
+                  data-copied={copied === "key" || undefined}
+                  aria-label={tr("Скопировать ключ {ref}", "Copy key {ref}", {
+                    ref: item.reference,
+                  })}
+                  title={tr("Скопировать ключ {ref}", "Copy key {ref}", {
+                    ref: item.reference,
+                  })}
+                  onClick={() => void copyValue("key", item.reference)}
+                >
+                  <span className="task-key">{item.reference}</span>
+                  <Icon name={copied === "key" ? "check" : "copy"} size={12} />
+                </button>
+                <output
+                  className="issue-copy-status"
+                  data-error={copyError ? "true" : undefined}
+                  aria-live="polite"
+                >
+                  {copied === "key"
+                    ? tr("Скопировано", "Copied")
+                    : copied === "link"
+                      ? tr("Ссылка скопирована", "Link copied")
+                      : copyError}
+                </output>
+                <div className="issue-context-actions">
                   <IconButton
-                    icon="trash"
-                    className="delete-task"
-                    label={tr("Удалить задачу", "Delete task")}
-                    aria-haspopup="dialog"
-                    onClick={() => setDeleting(true)}
+                    icon={copied === "link" ? "check" : "link"}
+                    className="issue-action"
+                    data-copied={copied === "link" || undefined}
+                    label={tr("Копировать ссылку", "Copy link")}
+                    onClick={() =>
+                      void copyValue(
+                        "link",
+                        new URL(path, location.origin).href,
+                      )
+                    }
                   />
-                )}
+                  {writable && (
+                    <>
+                      <IconButton
+                        icon="duplicate"
+                        className="issue-action"
+                        label={tr("Дублировать задачу", "Duplicate task")}
+                        disabled={duplicating}
+                        aria-busy={duplicating || undefined}
+                        onClick={() => void duplicateTask(item, context)}
+                      />
+                      <IconButton
+                        icon="trash"
+                        className="delete-task"
+                        label={tr("Удалить задачу", "Delete task")}
+                        aria-haspopup="dialog"
+                        onClick={() => setDeleting(true)}
+                      />
+                    </>
+                  )}
+                </div>
               </div>
+              {duplicateError && (
+                <Feedback kind="error">{duplicateError}</Feedback>
+              )}
               <h1 aria-label={item.title}>
                 {writable ? (
                   <InlineField
@@ -182,7 +335,9 @@ export function TaskDetails({
                     <InlineField
                       label={tr("Статус", "Status")}
                       value={item.column_id}
-                      options={columnChoices(columns)}
+                      searchable={multiBoard || undefined}
+                      showGroupInValue={!multiBoard}
+                      options={statusOptions}
                       save={(column_id) => patch({ column_id })}
                     />
                   ) : (
