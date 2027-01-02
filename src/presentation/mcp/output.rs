@@ -381,6 +381,12 @@ pub(super) struct SpaceTaskHit {
     project_key: String,
     project_name: String,
     title: String,
+    board_id: Uuid,
+    status_name: String,
+    is_complete: bool,
+    priority: TaskPriority,
+    due_at: Option<Moment>,
+    assignee_id: Option<Uuid>,
 }
 
 impl From<SearchHit> for SpaceTaskHit {
@@ -391,6 +397,12 @@ impl From<SearchHit> for SpaceTaskHit {
             project_key,
             project_name: hit.project_name,
             title: hit.title,
+            board_id: hit.board_id,
+            status_name: hit.status_name,
+            is_complete: hit.is_complete,
+            priority: hit.priority,
+            due_at: hit.due_at.map(Moment),
+            assignee_id: hit.assignee_id,
         }
     }
 }

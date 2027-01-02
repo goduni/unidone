@@ -614,6 +614,13 @@
     margin: 0;
     text-align: left;
   }
+  .home-feed li > .my-task-meta {
+    grid-column: 2;
+    justify-self: start;
+    justify-content: flex-start;
+    margin-left: 0;
+    text-align: left;
+  }
   .home-feed li > .notice-read {
     grid-column: 3;
     grid-row: 1;
@@ -693,6 +700,49 @@
   margin: var(--space-2) 0 0;
   font-size: var(--type-meta);
   color: var(--text-muted);
+}
+.my-tasks-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-2);
+}
+.my-tasks-filters .picker {
+  flex: 0 1 auto;
+}
+.my-tasks-filters .picker-control {
+  width: auto;
+  min-width: 140px;
+}
+.my-tasks-filters input[role="combobox"] {
+  min-height: 30px;
+  font-size: var(--type-meta);
+}
+.my-tasks-reset {
+  min-height: 30px;
+  font-size: var(--type-meta);
+}
+.my-task-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex: none;
+  text-align: right;
+}
+.my-task-meta > small {
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  white-space: nowrap;
+}
+.my-task-meta > small.attention {
+  color: var(--danger);
+}
+.my-tasks-more {
+  margin-top: var(--space-3);
 }
 .home-feed li > div > small {
   display: block;

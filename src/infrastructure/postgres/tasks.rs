@@ -8,14 +8,16 @@ use super::projects::{
     access::{self, Write},
     read as projects,
 };
+use crate::TaskPriority;
 use crate::application::{
     events::LiveHub,
     projects::{ProjectAccess, ProjectFailure},
     spaces::{Deletion, SpaceAccess},
     tasks::{
         ActivityPage, ActivityPageRequest, BoardTask, BulkEditOutcome, BulkEditTasks, CreateTask,
-        DeadlineScope, DeadlineTask, DeadlineTaskList, EditTask, HitSearch, SearchHit, TaskKey,
-        TaskReferenceHit, TaskSearch, TaskStore, TaskView, require_writer,
+        DeadlineScope, DeadlineTask, DeadlineTaskList, EditTask, HitSearch, MyTaskList,
+        MyTasksFilter, SearchHit, TaskKey, TaskReferenceHit, TaskSearch, TaskStore, TaskView,
+        require_writer,
     },
 };
 use async_trait::async_trait;
@@ -98,6 +100,10 @@ impl TaskStore for PgTasks {
             .bind(search.project)
             .bind(search.query)
             .bind(pattern)
+            .bind(search.assignee_id)
+            .bind(search.priority.map(TaskPriority::as_str))
+            .bind(search.is_complete)
+            .bind(search.sort.as_str())
             .bind(i64::from(search.limit))
             .bind(i64::from(search.offset))
             .fetch_all(&self.pool)
@@ -264,5 +270,29 @@ impl TaskStore for PgTasks {
         let truncated = tasks.len() > DEADLINE_LIMIT;
         tasks.truncate(DEADLINE_LIMIT);
         Ok(DeadlineTaskList { tasks, truncated })
+    }
+    async fn my_tasks(
+        &self,
+        actor: Uuid,
+        filter: MyTasksFilter,
+    ) -> Result<MyTaskList, ProjectFailure> {
+        let page_limit = usize::from(filter.limit);
+        let query_limit = i64::from(filter.limit).saturating_add(1);
+        let mut tasks: Vec<SearchHit> = sqlx::query_as(include_str!("tasks/my_tasks.sql"))
+            .bind(actor)
+            .bind(filter.project)
+            .bind(filter.priority.map(TaskPriority::as_str))
+            .bind(filter.is_complete)
+            .bind(filter.sort.as_str())
+            .bind(query_limit)
+            .bind(i64::from(filter.offset))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(ProjectFailure::storage(
+                "list assigned tasks across projects",
+            ))?;
+        let has_more = tasks.len() > page_limit;
+        tasks.truncate(page_limit);
+        Ok(MyTaskList { tasks, has_more })
     }
 }

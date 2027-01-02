@@ -4,6 +4,8 @@ mod admin;
 mod extensions;
 #[path = "mcp/management.rs"]
 mod management;
+#[path = "mcp/my_tasks.rs"]
+mod my_tasks;
 use super::{
     client::{Client, json_response, rpc},
     project_api::project,

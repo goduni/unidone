@@ -22,6 +22,11 @@ for (const [scenario, name, expected] of [
     "ok",
   ],
   [
+    "overview-my-tasks",
+    "overview shows assigned open tasks across projects with priority, project, sort, pagination and live SSE updates",
+    "ok",
+  ],
+  [
     "push-device",
     "device opt-out survives lost responses and server configuration changes",
     "ok",
@@ -175,6 +180,7 @@ for (const [scenario, name, expected] of [
             scenario === "onboarding" ||
             scenario === "deadline-details" ||
             scenario === "overview-deadlines" ||
+            scenario === "overview-my-tasks" ||
             scenario === "task-notifications" ||
             scenario === "list-sort" ||
             scenario === "list-inline-edit" ||
@@ -339,6 +345,8 @@ for (const [scenario, name, expected] of [
             if (board) return Response.json(board);
             if (path === "/api/task-deadlines")
               return Response.json({ tasks: [] });
+            if (path === "/api/my-tasks")
+              return Response.json({ tasks: [], has_more: false });
             if (path === "/api/task-reminders")
               return Response.json({ reminders: [] });
             if (path === "/api/notifications")

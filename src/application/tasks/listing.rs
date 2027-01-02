@@ -30,13 +30,45 @@ pub(crate) struct BoardTask {
     cover_name: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TaskSort {
+    #[default]
+    Default,
+    Priority,
+    #[serde(rename = "due_at")]
+    Deadline,
+    #[serde(rename = "updated_at")]
+    Updated,
+}
+
+impl TaskSort {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Priority => "priority",
+            Self::Deadline => "due_at",
+            Self::Updated => "updated_at",
+        }
+    }
+}
+
 #[derive(sqlx::FromRow, Serialize)]
 pub(crate) struct SearchHit {
     pub id: Uuid,
     pub reference: String,
     pub title: String,
+    pub space_id: Uuid,
     pub project_id: Uuid,
     pub project_name: String,
+    pub board_id: Uuid,
+    pub status_name: String,
+    pub is_complete: bool,
+    #[sqlx(try_from = "String")]
+    pub priority: TaskPriority,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub due_at: Option<OffsetDateTime>,
+    pub assignee_id: Option<Uuid>,
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -52,8 +84,27 @@ pub(crate) struct TaskReferenceHit {
 pub(crate) struct HitSearch {
     pub project: Option<Uuid>,
     pub query: String,
+    pub assignee_id: Option<Uuid>,
+    pub priority: Option<TaskPriority>,
+    pub is_complete: Option<bool>,
+    pub sort: TaskSort,
     pub offset: u32,
     pub limit: u16,
+}
+
+pub(crate) struct MyTasksFilter {
+    pub project: Option<Uuid>,
+    pub priority: Option<TaskPriority>,
+    pub is_complete: Option<bool>,
+    pub sort: TaskSort,
+    pub offset: u32,
+    pub limit: u16,
+}
+
+#[derive(Serialize)]
+pub(crate) struct MyTaskList {
+    pub tasks: Vec<SearchHit>,
+    pub has_more: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, JsonSchema)]

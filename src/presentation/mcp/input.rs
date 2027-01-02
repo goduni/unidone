@@ -8,7 +8,7 @@ pub(super) mod projects;
 pub(super) mod spaces;
 pub(super) mod tasks;
 use crate::application::moment::Moment;
-use crate::application::tasks::DeadlineScope;
+use crate::application::tasks::{DeadlineScope, TaskSort};
 use crate::presentation::task_changes::TaskChanges;
 use crate::{LabelColor, TaskPriority};
 use schemars::JsonSchema;
@@ -90,6 +90,15 @@ pub(super) struct SpaceSearch {
     pub query: Option<String>,
     /// Optional project key to narrow search to one project.
     pub project_key: Option<String>,
+    /// Optional assignee `user_id` (use `whoami` to filter by your own tasks).
+    pub assignee_id: Option<Uuid>,
+    /// Optional priority filter (`none`, `low`, `medium`, `high`, `urgent`).
+    pub priority: Option<TaskPriority>,
+    /// Optional completion filter (`false` for open tasks, `true` for completed tasks).
+    pub is_complete: Option<bool>,
+    /// Optional sort order: `default`, `priority`, `due_at`, or `updated_at`.
+    #[serde(default)]
+    pub sort: TaskSort,
     /// Maximum hits to return (1-50, default 20).
     pub limit: Option<u16>,
     pub offset: Option<u32>,

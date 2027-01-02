@@ -1,6 +1,7 @@
 use super::{
     ActivityPage, ActivityPageRequest, BulkEditOutcome, BulkEditTasks, CreateTask, DeadlineScope,
-    DeadlineTaskList, EditTask, HitSearch, TaskKey, TaskReferenceHit, TaskSearch, TaskView,
+    DeadlineTaskList, EditTask, HitSearch, MyTaskList, MyTasksFilter, TaskKey, TaskReferenceHit,
+    TaskSearch, TaskView,
 };
 use crate::application::{
     projects::{ProjectAccess, ProjectFailure},
@@ -80,4 +81,9 @@ pub(crate) trait TaskStore: Send + Sync {
         actor: Uuid,
         scope: DeadlineScope,
     ) -> Result<DeadlineTaskList, ProjectFailure>;
+    async fn my_tasks(
+        &self,
+        actor: Uuid,
+        filter: MyTasksFilter,
+    ) -> Result<MyTaskList, ProjectFailure>;
 }
