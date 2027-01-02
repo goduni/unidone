@@ -136,7 +136,18 @@ async fn verify_cycles(owner: &Client, fixture: &DepFixture, tasks: (&Value, &Va
     assert_cycle(owner, fixture, second, first).await;
     let _ = link_ok(owner, fixture, second, third).await;
     assert_cycle(owner, fixture, third, first).await;
+    assert_diamond_allowed(owner, fixture, first, third).await;
     assert_blocked_flags(owner, fixture, first, second).await;
+}
+
+async fn assert_diamond_allowed(
+    owner: &Client,
+    fixture: &DepFixture,
+    first: &Value,
+    third: &Value,
+) {
+    let diamond = link_ok(owner, fixture, first, third).await;
+    assert_eq!(diamond["blocked_by"].as_array().expect("diamond").len(), 2);
 }
 
 async fn assert_blocked_flags(owner: &Client, fixture: &DepFixture, first: &Value, second: &Value) {

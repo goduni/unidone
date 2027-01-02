@@ -372,6 +372,10 @@
   text-decoration: none;
   color: var(--text);
 }
+.dependency-link .task-key {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .dependency-title {
   overflow: hidden;
   text-overflow: ellipsis;
