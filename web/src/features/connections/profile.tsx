@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { ActionForm } from "../../shared/forms";
 import { api, ApiError, problem } from "../../shared/http";
 import { useTr, type Locale } from "../../shared/i18n";
@@ -31,6 +31,7 @@ export function Profile({
   changed,
 }: ProfileProps) {
   const { locale, tr } = useTr();
+  const emailId = useId();
   const [savingLocale, setSavingLocale] = useState(false);
   const [localeError, setLocaleError] = useState("");
   const currentEmail = email ?? "";
@@ -165,42 +166,41 @@ export function Profile({
       </label>
       {localeError && <Feedback kind="error">{localeError}</Feedback>}
       <form className="profile-email" noValidate onSubmit={submitEmail}>
-        <label>
-          <span>{tr("Электронная почта", "Email")}</span>
-          <div className="profile-email-row">
-            <input
-              type="email"
-              name="email"
-              inputMode="email"
-              autoComplete="email"
-              placeholder="name@example.com"
-              value={emailDraft}
-              disabled={savingEmail}
-              onChange={(e) => {
-                setEmailDraft(e.target.value);
-                setEmailError("");
-                setEmailNotice("");
-              }}
-            />
+        <label htmlFor={emailId}>{tr("Электронная почта", "Email")}</label>
+        <div className="profile-email-row">
+          <input
+            id={emailId}
+            type="email"
+            name="email"
+            inputMode="email"
+            autoComplete="email"
+            placeholder="name@example.com"
+            value={emailDraft}
+            disabled={savingEmail}
+            onChange={(e) => {
+              setEmailDraft(e.target.value);
+              setEmailError("");
+              setEmailNotice("");
+            }}
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={savingEmail || !emailDirty}
+            aria-busy={savingEmail || undefined}
+          >
+            {tr("Сохранить", "Save")}
+          </Button>
+          {currentEmail && (
             <Button
-              type="submit"
-              variant="secondary"
-              disabled={savingEmail || !emailDirty}
-              aria-busy={savingEmail || undefined}
+              variant="quiet"
+              disabled={savingEmail}
+              onClick={() => void commitEmail(null)}
             >
-              {tr("Сохранить", "Save")}
+              {tr("Очистить", "Clear")}
             </Button>
-            {currentEmail && (
-              <Button
-                variant="quiet"
-                disabled={savingEmail}
-                onClick={() => void commitEmail(null)}
-              >
-                {tr("Очистить", "Clear")}
-              </Button>
-            )}
-          </div>
-        </label>
+          )}
+        </div>
         <small>
           {tr(
             "Используется для сброса пароля и почтовых уведомлений.",

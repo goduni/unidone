@@ -235,8 +235,8 @@ form > fieldset:empty {
   max-width: 420px;
 }
 .profile-email label {
-  display: grid;
-  gap: var(--space-1);
+  font-size: var(--type-control);
+  color: var(--text-secondary);
 }
 .profile-email-row {
   display: flex;
