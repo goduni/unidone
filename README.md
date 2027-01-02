@@ -42,7 +42,7 @@ Most task trackers force a trade-off between heavyweight suites that need a doze
 | | What you get with Unidone |
 | --- | --- |
 | **True MIT, no paywalls** | Every feature is open-source under the [MIT License](LICENSE) — no Pro tier, no seat limits, no AGPL surprises. |
-| **Lightweight 3-container stack** | Prebuilt `linux/amd64` Docker images: PostgreSQL 19, a compiled Rust API, and a React 19 + Caddy web container with automatic HTTPS. No Redis, RabbitMQ, or Elasticsearch. |
+| **Lightweight 3-container stack** | Prebuilt `linux/amd64` and `linux/arm64` Docker images: PostgreSQL 19, a compiled Rust API, and a React 19 + Caddy web container with automatic HTTPS. No Redis, RabbitMQ, or Elasticsearch. |
 | **Native MCP for AI agents** | Connect Claude, Codex, Cursor, or ChatGPT directly to your boards via OAuth 2.1 or named Bearer tokens — under your own account or dedicated team AI agent accounts. |
 | **Built-in notifications & i18n** | Unified inbox, personal reminders, browser Web Push / PWA, Telegram notifications, and full English + Russian support out of the box. |
 
@@ -74,7 +74,7 @@ Open **Connect AI assistant** from the overview or your profile and choose your 
 
 ## Quick Start
 
-Requires a `linux/amd64` server with **Docker** and **Compose v2**, open ports `80` and `443`, and a private S3 bucket for attachments and avatars (Cloudflare R2, AWS S3, MinIO, or any S3-compatible store).
+Requires a `linux/amd64` or `linux/arm64` server with **Docker** and **Compose v2**, open ports `80` and `443`, and a private S3 bucket for attachments and avatars (Cloudflare R2, AWS S3, MinIO, or any S3-compatible store).
 
 ### 1. Download Compose files and generate database passwords
 
@@ -119,10 +119,10 @@ docker compose pull && docker compose up -d --wait
 ```
 
 <details>
-<summary>Advanced: local HTTPS and building from source (including ARM64)</summary>
+<summary>Advanced: local HTTPS and building from source</summary>
 
 - **Local HTTPS.** With `UNIDONE_HOST=localhost`, Caddy issues a local certificate. Copy the root CA via `docker compose cp web:/data/caddy/pki/authorities/local/root.crt ./unidone-local-ca.crt` and trust it on your machine.
-- **Building from source (including ARM64 / Apple Silicon).** From the repository root, run `docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait`.
+- **Building from source.** From the repository root, run `docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait`.
 
 </details>
 
@@ -167,7 +167,7 @@ sqlx migrate run --database-url "$AUTH_TEST_DATABASE_URL"
 cargo nextest run --locked --workspace --all-features --run-ignored ignored-only --test-threads 2
 ```
 
-Release archives (`unidone-linux-x86_64.tar.gz`, `unidone-web.tar.gz`, `SHA256SUMS`) are built on `v*` tags and served behind one HTTPS origin (`/health`, `/ready`, `/api`, `/mcp`, `/oauth`, `/.well-known` to Rust; everything else to `index.html`).
+Release archives (`unidone-linux-x86_64.tar.gz`, `unidone-linux-arm64.tar.gz`, `unidone-web.tar.gz`, `SHA256SUMS`) are built on `v*` tags and served behind one HTTPS origin (`/health`, `/ready`, `/api`, `/mcp`, `/oauth`, `/.well-known` to Rust; everything else to `index.html`).
 
 </details>
 
