@@ -63,6 +63,24 @@ export function patchTask(project: string, taskId: string, changes: TaskPatch) {
   return write("/api" + project + "/tasks/" + taskId, "PATCH", changes);
 }
 
+export type TaskDraft = {
+  title: string;
+  description: string | null;
+  board_id: string;
+  column_id: string;
+  priority: TaskPriority;
+  label_ids: string[];
+  assignee_id: string | null;
+  due_at: string | null;
+  parent_id: string | null;
+};
+
+const createdTask = object({ id: str });
+
+export async function createTask(project: string, draft: TaskDraft) {
+  return createdTask(await write("/api" + project + "/tasks", "POST", draft));
+}
+
 export function moveTask(
   project: string,
   taskId: string,

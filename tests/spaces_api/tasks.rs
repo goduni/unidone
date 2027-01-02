@@ -201,7 +201,7 @@ async fn column(client: &Client, board: &str, name: &str) -> Value {
 
 #[tokio::test]
 #[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
-async fn board_tasks_follow_the_current_column_and_stay_on_their_board() {
+async fn board_tasks_follow_the_current_column_and_move_across_project_boards() {
     let admin = Client::signed_in().await;
     let project = project(&admin, &admin.create().await, "WEB").await;
     let tasks = format!("{project}/tasks");
@@ -217,7 +217,7 @@ async fn board_tasks_follow_the_current_column_and_stay_on_their_board() {
     assert_eq!(task["parent_id"], parent["id"]);
     assert_eq!(patch(&admin, &path, json!({"column_id":done})).await, 204);
     check_column_completion(&admin, &board, &done, &path).await;
-    reject_other_board(&admin, &boards, &path).await;
+    move_to_other_board(&admin, &boards, &path).await;
 }
 
 async fn check_column_completion(admin: &Client, board: &str, column: &Value, task: &str) {
@@ -234,7 +234,7 @@ async fn check_column_completion(admin: &Client, board: &str, column: &Value, ta
     assert_eq!(admin.read(task).await, finished);
 }
 
-async fn reject_other_board(admin: &Client, boards: &str, task: &str) {
+async fn move_to_other_board(admin: &Client, boards: &str, task: &str) {
     let other = json_response(
         admin
             .request("POST", boards, json!({"name":"Another"}))
@@ -243,8 +243,12 @@ async fn reject_other_board(admin: &Client, boards: &str, task: &str) {
     )
     .await;
     let path = format!("{boards}/{}", other["id"].as_str().expect("board ID"));
-    let foreign = column(admin, &path, "Ready").await;
-    assert_eq!(patch(admin, task, json!({"column_id":foreign})).await, 422);
+    let target = column(admin, &path, "Ready").await;
+    assert_eq!(patch(admin, task, json!({"column_id":target})).await, 204);
+    let moved = admin.read(task).await;
+    assert_eq!(moved["board_id"], other["id"]);
+    assert_eq!(moved["column_id"], target);
+    assert_eq!(moved["is_complete"], false);
 }
 
 #[tokio::test]

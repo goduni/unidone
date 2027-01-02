@@ -163,7 +163,7 @@ async fn edit(
         .edit(
             actor.project_access(path.space, path.project),
             path.task,
-            input.into_command(),
+            input.into_cross_board_command(),
         )
         .await?;
     Ok(StatusCode::NO_CONTENT)

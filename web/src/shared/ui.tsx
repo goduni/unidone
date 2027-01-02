@@ -12,6 +12,7 @@ const strokes = {
   guide: "M4 4h6q2 0 2 2 0-2 2-2h6v14h-6q-2 0-2 2 0-2-2-2H4zM12 6v14",
   code: "m7 7-5 5 5 5m10-10 5 5-5 5m-4-14-2 18",
   copy: "M9 8h11v13H9zM15 8V3H4v13h5",
+  duplicate: "M9 8h11v13H9zM15 8V3H4v13h5M14.5 12v5M12 14.5h5",
   home: "M3 10 12 3l9 7v10h-6v-7H9v7H3Z",
   person: "M15 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5 20v-2a7 7 0 0 1 14 0v2",
   inbox: "M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5",

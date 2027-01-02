@@ -49,7 +49,7 @@ type Props = {
   disabled?: boolean;
   required?: boolean | undefined;
   hideLabel?: boolean;
-  showGroupInValue?: boolean;
+  showGroupInValue?: boolean | undefined;
   searchable?: boolean | undefined;
   onSearch?: (query: string) => void;
   loading?: boolean;

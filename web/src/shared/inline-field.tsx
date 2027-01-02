@@ -13,7 +13,8 @@ type Props = {
   step?: number;
   kind?: "title" | "text" | "datetime-local";
   options?: Choice[];
-  searchable?: boolean;
+  searchable?: boolean | undefined;
+  showGroupInValue?: boolean | undefined;
   focusOnMount?: boolean;
   onFinish?: () => void;
 };
@@ -28,6 +29,7 @@ export function InlineField({
   step,
   options,
   searchable,
+  showGroupInValue,
   focusOnMount,
   onFinish,
   kind = "title",
@@ -148,6 +150,7 @@ export function InlineField({
           hideLabel={!showLabel}
           options={options}
           searchable={searchable}
+          showGroupInValue={showGroupInValue}
           value={shown}
           required={required}
           disabled={busy}

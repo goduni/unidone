@@ -37,13 +37,21 @@ pub(super) struct TaskChanges {
 
 impl TaskChanges {
     pub(super) fn into_command(self) -> EditTask {
+        self.into_command_with(ColumnMove::Same)
+    }
+
+    pub(super) fn into_cross_board_command(self) -> EditTask {
+        self.into_command_with(ColumnMove::Any)
+    }
+
+    fn into_command_with(self, column_move: ColumnMove) -> EditTask {
         EditTask {
             title: self.title,
             due_at: self.due_at,
             description: self.description,
             assignee_id: self.assignee_id,
             column_id: self.column_id,
-            column_move: ColumnMove::Same,
+            column_move,
             position: self.position,
             priority: self.priority,
             label_ids: self.label_ids,
