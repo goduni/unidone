@@ -1,14 +1,15 @@
 use super::{
     extract::{Input, Path, Query},
+    rate_limit,
     session::CurrentAccount,
 };
 use crate::{
     application::{
         admin::{
-            AdminSettingsStatus, AdminSettingsUpdate, AdminUserRow, AdminUsersPage,
-            AnnouncementBanner, AuditLogPage, CleanupSweepReport, CreateAdminUser,
-            CreatedAdminUser, InstanceOverview, IssuedPasswordReset, RevokedSessions,
-            RevokedTokens, UserFilter, UserUpdate,
+            AdminSettingsStatus, AdminSettingsUpdate, AdminSmtpTestInput, AdminSmtpTestResult,
+            AdminUserRow, AdminUsersPage, AnnouncementBanner, AuditLogPage, CleanupSweepReport,
+            CreateAdminUser, CreatedAdminUser, InstanceOverview, IssuedPasswordReset,
+            RevokedSessions, RevokedTokens, UserFilter, UserUpdate,
         },
         auth::Auth,
     },
@@ -18,6 +19,7 @@ use crate::{
 use axum::{
     Extension, Json, Router,
     http::StatusCode,
+    middleware,
     routing::{get, patch, post},
 };
 use serde::Deserialize;
@@ -46,6 +48,16 @@ pub(crate) fn routes(admin: Arc<PgAdmin>) -> Router<Auth> {
     Router::new()
         .route("/api/announcement", get(announcement))
         .route("/api/admin/overview", get(overview))
+        .route("/api/admin/settings", patch(update_settings))
+        .route("/api/admin/storage/cleanup", post(trigger_storage_cleanup))
+        .route("/api/admin/audit", get(list_audit))
+        .merge(admin_user_routes())
+        .merge(admin_smtp_routes())
+        .layer(Extension(admin))
+}
+
+fn admin_user_routes() -> Router<Auth> {
+    Router::new()
         .route("/api/admin/users", get(list_users).post(create_user))
         .route("/api/admin/users/{id}", patch(update_user))
         .route(
@@ -57,10 +69,16 @@ pub(crate) fn routes(admin: Arc<PgAdmin>) -> Router<Auth> {
             "/api/admin/users/{id}/password-reset",
             post(issue_password_reset),
         )
-        .route("/api/admin/settings", patch(update_settings))
-        .route("/api/admin/storage/cleanup", post(trigger_storage_cleanup))
-        .route("/api/admin/audit", get(list_audit))
-        .layer(Extension(admin))
+}
+
+fn admin_smtp_routes() -> Router<Auth> {
+    Router::new().route(
+        "/api/admin/smtp/test",
+        post(test_smtp).route_layer(middleware::from_fn_with_state(
+            ("admin_smtp_test", 10_usize),
+            rate_limit::route_middleware,
+        )),
+    )
 }
 
 async fn announcement(
@@ -145,6 +163,18 @@ async fn trigger_storage_cleanup(
     CurrentAccount(account): CurrentAccount,
 ) -> Result<Json<CleanupSweepReport>, Problem> {
     Ok(Json(admin.trigger_storage_cleanup(account.id).await?))
+}
+
+async fn test_smtp(
+    Extension(admin): Extension<Arc<PgAdmin>>,
+    CurrentAccount(account): CurrentAccount,
+    Input(input): Input<AdminSmtpTestInput>,
+) -> Result<Json<AdminSmtpTestResult>, Problem> {
+    Ok(Json(
+        admin
+            .send_test_email(account.id, &input.to, account.locale)
+            .await?,
+    ))
 }
 
 async fn list_audit(

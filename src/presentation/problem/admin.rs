@@ -32,6 +32,11 @@ impl From<AdminError> for Problem {
             AdminError::ResetUnavailable => {
                 Self::new(StatusCode::CONFLICT, "reset_unavailable", message)
             }
+            AdminError::SmtpNotConfigured => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "smtp_not_configured",
+                message,
+            ),
             AdminError::EmptyUpdate => {
                 Self::new(StatusCode::UNPROCESSABLE_ENTITY, "empty_update", message)
             }

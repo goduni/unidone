@@ -37,6 +37,7 @@ struct HealthTotals {
     database_bytes: i64,
     push_devices: i64,
     telegram_channels: i64,
+    email_channels: i64,
     channels_with_errors: i64,
     pending_deliveries: i64,
     failed_deliveries: i64,
@@ -92,6 +93,7 @@ const SYSTEM_HEALTH_SQL: &str = "SELECT
     pg_database_size(current_database())::bigint AS database_bytes,
     (SELECT count(*)::bigint FROM push_devices WHERE retired_at IS NULL) AS push_devices,
     (SELECT count(*)::bigint FROM notification_channels WHERE kind = 'telegram' AND enabled) AS telegram_channels,
+    (SELECT count(*)::bigint FROM notification_channels WHERE kind = 'email' AND enabled) AS email_channels,
     (SELECT count(*)::bigint FROM notification_channels WHERE enabled AND last_error IS NOT NULL) AS channels_with_errors,
     (SELECT count(*)::bigint FROM channel_deliveries) AS pending_deliveries,
     (SELECT count(*)::bigint FROM channel_deliveries WHERE attempts > 0) AS failed_deliveries,
@@ -259,15 +261,21 @@ async fn load_health(pool: &PgPool, runtime: RuntimeConfig) -> Result<SystemHeal
         .unix_timestamp()
         .saturating_sub(runtime.started_at.unix_timestamp())
         .max(0);
-    Ok(build_system_health(totals, uptime_seconds))
+    Ok(build_system_health(totals, uptime_seconds, runtime))
 }
 
-fn build_system_health(totals: HealthTotals, uptime_seconds: i64) -> SystemHealth {
+fn build_system_health(
+    totals: HealthTotals,
+    uptime_seconds: i64,
+    runtime: RuntimeConfig,
+) -> SystemHealth {
     SystemHealth {
         database_bytes: totals.database_bytes,
         uptime_seconds,
         push_devices: totals.push_devices,
         telegram_channels: totals.telegram_channels,
+        email_channels: totals.email_channels,
+        smtp_configured: runtime.smtp_configured,
         channels_with_errors: totals.channels_with_errors,
         pending_deliveries: totals.pending_deliveries,
         failed_deliveries: totals.failed_deliveries,
@@ -354,6 +362,7 @@ fn assemble_runtime_status(
         default_user_quota_bytes: quota,
         banner: row.and_then(SettingsRow::into_banner),
         telegram_configured: runtime.telegram_configured,
+        smtp_configured: runtime.smtp_configured,
         web_push_ready: web_push.0,
         version: env!("CARGO_PKG_VERSION"),
     }

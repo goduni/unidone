@@ -100,11 +100,14 @@ const targetMeta: Record<
 };
 
 function providerIcon(kind: ChannelKind): IconName {
-  return kind === "telegram" ? "telegram" : "webhook";
+  if (kind === "telegram") return "telegram";
+  if (kind === "email") return "mail";
+  return "webhook";
 }
 
 function providerTitle(kind: ChannelKind, locale: Locale): string {
   if (kind === "telegram") return "Telegram";
+  if (kind === "email") return "Email";
   return tr("Вебхук", "Webhook", undefined, locale);
 }
 
@@ -139,6 +142,27 @@ function providerDescription(
             undefined,
             locale,
           )) + bot
+    );
+  }
+  if (provider.details.provider === "email") {
+    if (!provider.configured) {
+      return tr(
+        "Не настроен на сервере (нужна переменная SMTP_HOST)",
+        "Not configured on this server (requires SMTP_HOST)",
+        undefined,
+        locale,
+      );
+    }
+    const from = provider.details.from_address
+      ? ` · ${provider.details.from_address}`
+      : "";
+    return (
+      tr(
+        "Письма по выбранным категориям событий",
+        "Localized emails for selected event categories",
+        undefined,
+        locale,
+      ) + from
     );
   }
   return tr(
@@ -790,6 +814,157 @@ function WebhookCreateStep({
   );
 }
 
+function EmailCreateStep({
+  account,
+  spaceId,
+  projectId,
+  fromAddress,
+  canGoBack,
+  onBack,
+  onBusyChange,
+  reload,
+  close,
+}: {
+  account: string;
+  spaceId?: string;
+  projectId?: string;
+  fromAddress: string | null;
+  canGoBack: boolean;
+  onBack: () => void;
+  onBusyChange: (busy: boolean) => void;
+  reload: () => void;
+  close: () => void;
+}) {
+  const { tr: t } = useTr();
+  const [email, setEmail] = useState("");
+  const [label, setLabel] = useState("");
+  const [events, setEvents] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    onBusyChange(busy);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
+
+  const trimmedEmail = email.trim();
+
+  async function submit() {
+    if (!trimmedEmail || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await createChannel(account, {
+        kind: "email",
+        email: trimmedEmail,
+        label: label.trim() || trimmedEmail,
+        events,
+        ...(spaceId ? { space_id: spaceId } : {}),
+        ...(projectId ? { project_id: projectId } : {}),
+      });
+      reload();
+      close();
+    } catch (cause) {
+      setError(problem(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="channel-settings-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <p className="channel-dialog-lead">
+        {fromAddress
+          ? t(
+              "Уведомления будут отправляться с адреса {from}.",
+              "Notifications will be sent from {from}.",
+              { from: fromAddress },
+            )
+          : t(
+              "Укажите адрес электронной почты, на который будут приходить уведомления.",
+              "Enter the email address that should receive notifications.",
+            )}
+      </p>
+
+      <label className="channel-field">
+        <span>{t("Email получателя", "Recipient email")}</span>
+        <input
+          type="email"
+          required
+          placeholder="team@example.org"
+          value={email}
+          disabled={busy}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setError("");
+          }}
+        />
+      </label>
+
+      <label className="channel-field">
+        <span>{t("Название (необязательно)", "Name (optional)")}</span>
+        <input
+          type="text"
+          maxLength={120}
+          placeholder={
+            trimmedEmail || t("Например, Рабочая почта", "e.g. Work inbox")
+          }
+          value={label}
+          disabled={busy}
+          onChange={(e) => {
+            setLabel(e.target.value);
+            setError("");
+          }}
+        />
+      </label>
+
+      <EventCategoryPicker
+        events={events}
+        isPersonal={!spaceId}
+        disabled={busy}
+        onChange={(next) => {
+          setEvents(next);
+          setError("");
+        }}
+      />
+
+      {error && <Feedback kind="error">{error}</Feedback>}
+
+      <div className="channel-dialog-footer">
+        {canGoBack ? (
+          <Button
+            variant="quiet"
+            className="channel-footer-start"
+            disabled={busy}
+            onClick={onBack}
+          >
+            <Icon name="back" size={14} />
+            {t("Назад", "Back")}
+          </Button>
+        ) : (
+          <Button variant="quiet" disabled={busy} onClick={close}>
+            {t("Отмена", "Cancel")}
+          </Button>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={busy || !trimmedEmail}
+          aria-busy={busy}
+        >
+          {t("Подключить", "Connect")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function ConnectChannelDialog({
   account,
   providers,
@@ -833,7 +1008,9 @@ function ConnectChannelDialog({
       ? t("Подключить Telegram", "Connect Telegram")
       : selected === "webhook"
         ? t("Подключить вебхук", "Connect webhook")
-        : t("Подключить канал", "Connect channel");
+        : selected === "email"
+          ? t("Подключить Email", "Connect Email")
+          : t("Подключить канал", "Connect channel");
 
   return (
     <Dialog
@@ -899,6 +1076,22 @@ function ConnectChannelDialog({
           reload={reload}
           close={close}
         />
+      ) : selectedProvider.kind === "email" ? (
+        <EmailCreateStep
+          account={account}
+          {...(spaceId ? { spaceId } : {})}
+          {...(projectId ? { projectId } : {})}
+          fromAddress={
+            selectedProvider.details.provider === "email"
+              ? selectedProvider.details.from_address
+              : null
+          }
+          canGoBack={providers.length > 1}
+          onBack={() => setSelected(null)}
+          onBusyChange={setBusy}
+          reload={reload}
+          close={close}
+        />
       ) : (
         <WebhookCreateStep
           account={account}
@@ -937,8 +1130,11 @@ function ChannelSettingsDialog({
   const { tr: t } = useTr();
   const webhookMeta =
     channel.metadata.provider === "webhook" ? channel.metadata : null;
+  const emailMeta =
+    channel.metadata.provider === "email" ? channel.metadata : null;
   const [label, setLabel] = useState(channel.label);
   const [url, setUrl] = useState(webhookMeta?.url ?? "");
+  const [email, setEmail] = useState(emailMeta?.email ?? "");
   const [enabled, setEnabled] = useState(channel.enabled);
   const [events, setEvents] = useState<string[]>(channel.events);
   const [saving, setSaving] = useState(false);
@@ -953,15 +1149,18 @@ function ChannelSettingsDialog({
 
   const trimmedLabel = label.trim();
   const trimmedUrl = url.trim();
+  const trimmedEmail = email.trim();
   const eventsChanged =
     events.length !== channel.events.length ||
     events.some((item) => !channel.events.includes(item));
   const urlChanged = Boolean(webhookMeta && trimmedUrl !== webhookMeta.url);
+  const emailChanged = Boolean(emailMeta && trimmedEmail !== emailMeta.email);
   const hasChanges =
     trimmedLabel !== channel.label ||
     enabled !== channel.enabled ||
     eventsChanged ||
-    urlChanged;
+    urlChanged ||
+    emailChanged;
   const busy = saving || deleting || rotating;
 
   function finishAndClose() {
@@ -970,7 +1169,13 @@ function ChannelSettingsDialog({
   }
 
   async function save() {
-    if (!trimmedLabel || (webhookMeta && !trimmedUrl) || busy) return;
+    if (
+      !trimmedLabel ||
+      (webhookMeta && !trimmedUrl) ||
+      (emailMeta && !trimmedEmail) ||
+      busy
+    )
+      return;
     if (!hasChanges) {
       finishAndClose();
       return;
@@ -983,6 +1188,7 @@ function ChannelSettingsDialog({
         enabled,
         events,
         ...(urlChanged ? { url: trimmedUrl } : {}),
+        ...(emailChanged ? { email: trimmedEmail } : {}),
       });
       reload();
       close();
@@ -1068,6 +1274,22 @@ function ChannelSettingsDialog({
               disabled={busy}
               onChange={(e) => {
                 setUrl(e.target.value);
+                setError("");
+              }}
+            />
+          </label>
+        )}
+
+        {emailMeta && (
+          <label className="channel-field">
+            <span>{t("Email получателя", "Recipient email")}</span>
+            <input
+              type="email"
+              required
+              value={email}
+              disabled={busy}
+              onChange={(e) => {
+                setEmail(e.target.value);
                 setError("");
               }}
             />
@@ -1201,7 +1423,10 @@ function ChannelSettingsDialog({
             type="submit"
             variant="primary"
             disabled={
-              busy || !trimmedLabel || (Boolean(webhookMeta) && !trimmedUrl)
+              busy ||
+              !trimmedLabel ||
+              (Boolean(webhookMeta) && !trimmedUrl) ||
+              (Boolean(emailMeta) && !trimmedEmail)
             }
             aria-busy={saving}
           >
@@ -1312,6 +1537,8 @@ function ChannelCard({
                 {chatTypeLabels[locale][metadata.chat_type] ??
                   metadata.chat_type}
               </span>
+            ) : metadata.provider === "email" ? (
+              <span className="channel-kind-pill">Email</span>
             ) : (
               <span className="channel-kind-pill">
                 {t("Вебхук", "Webhook")}
@@ -1327,6 +1554,7 @@ function ChannelCard({
             {metadata.provider === "telegram" && metadata.chat_username && (
               <span>@{metadata.chat_username}</span>
             )}
+            {metadata.provider === "email" && <span>{metadata.email}</span>}
             {metadata.provider === "webhook" && (
               <>
                 <span className="channel-url-meta" title={metadata.url}>
@@ -1505,7 +1733,7 @@ function ChannelsContent({
                       "Администратор может включить вебхуки или настроить ",
                       "An administrator can enable webhooks or configure ",
                     )}
-                    <code>TELEGRAM_BOT_TOKEN</code>
+                    <code>TELEGRAM_BOT_TOKEN</code> / <code>SMTP_HOST</code>
                     {t(".", ".")}
                   </small>
                 </div>
@@ -1524,12 +1752,12 @@ function ChannelsContent({
                   <small>
                     {spaceId
                       ? t(
-                          "Подключите исходящий вебхук или Telegram для уведомлений команды",
-                          "Connect an outgoing webhook or Telegram for team notifications",
+                          "Подключите исходящий вебхук, Telegram или Email для уведомлений команды",
+                          "Connect an outgoing webhook, Telegram, or Email for team notifications",
                         )
                       : t(
-                          "Получайте личные входящие, сроки и напоминания в вебхук или Telegram",
-                          "Receive personal inbox alerts, deadlines, and reminders via webhook or Telegram",
+                          "Получайте личные входящие, сроки и напоминания в вебхук, Telegram или Email",
+                          "Receive personal inbox alerts, deadlines, and reminders via webhook, Telegram, or Email",
                         )}
                   </small>
                 </div>

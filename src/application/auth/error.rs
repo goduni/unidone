@@ -24,6 +24,8 @@ pub(crate) enum AuthError {
     InvalidInvite,
     #[error("password reset link is invalid or has expired")]
     InvalidResetToken,
+    #[error("SMTP email delivery is not configured on this server")]
+    SmtpNotConfigured,
     #[error("only administrators or space owners can manage registration invites")]
     InviteForbidden,
     #[error("registration invite was not found")]

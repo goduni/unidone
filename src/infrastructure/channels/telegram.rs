@@ -250,25 +250,24 @@ impl ChannelSender for TelegramProvider {
     }
 
     async fn send(&self, config: &ChannelConfig, message: &ChannelMessage) -> DeliveryOutcome {
-        match config {
-            ChannelConfig::Telegram {
-                chat_id,
-                message_thread_id,
-                ..
-            } => {
-                let html = format_html(message);
-                let outbound = OutboundHtml {
-                    chat_id: *chat_id,
-                    message_thread_id: *message_thread_id,
-                    html: &html,
-                    locale: message.locale,
-                };
-                self.send_html(&outbound).await
-            }
-            ChannelConfig::Webhook { .. } => DeliveryOutcome::PermanentFailure(String::from(
+        let ChannelConfig::Telegram {
+            chat_id,
+            message_thread_id,
+            ..
+        } = config
+        else {
+            return DeliveryOutcome::PermanentFailure(String::from(
                 "Channel config does not match Telegram provider.",
-            )),
-        }
+            ));
+        };
+        let html = format_html(message);
+        let outbound = OutboundHtml {
+            chat_id: *chat_id,
+            message_thread_id: *message_thread_id,
+            html: &html,
+            locale: message.locale,
+        };
+        self.send_html(&outbound).await
     }
 }
 

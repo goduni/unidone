@@ -91,6 +91,16 @@ function problemByCode(code: string): string | null {
         "Сброс пароля доступен только для активных аккаунтов пользователей.",
         "Password reset is only available for active user accounts.",
       );
+    case "smtp_not_configured":
+      return tr(
+        "Отправка почты (SMTP) не настроена на этом сервере.",
+        "SMTP email delivery is not configured on this server.",
+      );
+    case "channel_conflict":
+      return tr(
+        "Канал для этого адреса уже подключён в данной области.",
+        "A notification channel for this destination is already connected in this scope.",
+      );
     case "storage_quota_exceeded":
       return tr(
         "Превышена квота хранилища S3. Удалите старые вложения или обратитесь к администратору.",

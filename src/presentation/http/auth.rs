@@ -95,6 +95,13 @@ pub(super) struct LoginQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ResetRequestInput {
+    email: String,
+    locale: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ResetTokenInput {
     token: String,
 }
@@ -127,6 +134,26 @@ impl From<AccountSummary> for Account {
             is_admin: account.is_admin,
         }
     }
+}
+
+pub(super) async fn request_password_reset(
+    State(auth): State<Auth>,
+    Extension(limiter): Extension<AuthRateLimiter>,
+    client: Option<Extension<ClientIp>>,
+    Input(input): Input<ResetRequestInput>,
+) -> Result<Response, Problem> {
+    let ip = client.as_ref().and_then(|ext| ext.0.0.as_deref());
+    if let Some(limited) = limiter.check_password_reset(ip, &input.email) {
+        return Ok(limited);
+    }
+    let preferred_locale = input
+        .locale
+        .as_deref()
+        .map(parse_locale_field)
+        .transpose()?;
+    auth.request_password_reset(&input.email, preferred_locale)
+        .await?;
+    Ok(StatusCode::ACCEPTED.into_response())
 }
 
 pub(super) async fn preview_password_reset(

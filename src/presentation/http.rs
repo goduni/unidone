@@ -98,6 +98,22 @@ fn throttled_auth_routes(limiter: AuthRateLimiter) -> Router<Auth> {
         .route("/api/auth/register", post(auth::register))
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/password", put(auth::change_password))
+        .merge(password_reset_routes())
+        .route("/api/auth/invites/preview", post(auth::preview_invite))
+        .route("/api/auth/invites/accept", post(auth::accept_invite))
+        .route("/api/auth/bots/check-login", get(auth::check_bot_login))
+        .layer(middleware::from_fn_with_state(
+            limiter,
+            rate_limit::middleware,
+        ))
+}
+
+fn password_reset_routes() -> Router<Auth> {
+    Router::new()
+        .route(
+            "/api/auth/password-reset/request",
+            post(auth::request_password_reset),
+        )
         .route(
             "/api/auth/password-reset/preview",
             post(auth::preview_password_reset),
@@ -106,13 +122,6 @@ fn throttled_auth_routes(limiter: AuthRateLimiter) -> Router<Auth> {
             "/api/auth/password-reset/complete",
             post(auth::complete_password_reset),
         )
-        .route("/api/auth/invites/preview", post(auth::preview_invite))
-        .route("/api/auth/invites/accept", post(auth::accept_invite))
-        .route("/api/auth/bots/check-login", get(auth::check_bot_login))
-        .layer(middleware::from_fn_with_state(
-            limiter,
-            rate_limit::middleware,
-        ))
 }
 
 async fn no_store(mut response: Response) -> Response {

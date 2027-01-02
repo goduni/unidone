@@ -18,7 +18,7 @@ use axum::{
     Extension, Json, Router,
     http::StatusCode,
     middleware,
-    routing::{get, patch, post},
+    routing::{MethodRouter, get, patch, post},
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -27,39 +27,32 @@ use uuid::Uuid;
 pub(crate) fn routes(channels: Arc<NotificationChannels>) -> Router<Auth> {
     Router::new()
         .route("/api/channels/providers", get(providers))
-        .route("/api/channels", get(list))
-        .merge(throttled_create_routes())
-        .merge(throttled_test_route())
+        .route("/api/channels", get(list).merge(throttled_create()))
+        .route("/api/channels/link", throttled_link())
         .route("/api/channels/{id}", patch(update).delete(remove))
+        .route("/api/channels/{id}/test", throttled_test())
         .layer(Extension(channels))
 }
 
-fn throttled_create_routes() -> Router<Auth> {
-    Router::new()
-        .route(
-            "/api/channels",
-            post(create).route_layer(middleware::from_fn_with_state(
-                ("channel_create", 15_usize),
-                rate_limit::route_middleware,
-            )),
-        )
-        .route(
-            "/api/channels/link",
-            post(create_link).route_layer(middleware::from_fn_with_state(
-                ("channel_link", 15_usize),
-                rate_limit::route_middleware,
-            )),
-        )
+fn throttled_create() -> MethodRouter<Auth> {
+    post(create).route_layer(middleware::from_fn_with_state(
+        ("channel_create", 15_usize),
+        rate_limit::route_middleware,
+    ))
 }
 
-fn throttled_test_route() -> Router<Auth> {
-    Router::new().route(
-        "/api/channels/{id}/test",
-        post(test).route_layer(middleware::from_fn_with_state(
-            ("channel_test", 10_usize),
-            rate_limit::route_middleware,
-        )),
-    )
+fn throttled_link() -> MethodRouter<Auth> {
+    post(create_link).route_layer(middleware::from_fn_with_state(
+        ("channel_link", 15_usize),
+        rate_limit::route_middleware,
+    ))
+}
+
+fn throttled_test() -> MethodRouter<Auth> {
+    post(test).route_layer(middleware::from_fn_with_state(
+        ("channel_test", 10_usize),
+        rate_limit::route_middleware,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -74,8 +67,10 @@ struct ListQuery {
 #[serde(deny_unknown_fields)]
 struct CreateChannelInput {
     kind: String,
+    #[serde(default)]
     label: String,
     url: Option<String>,
+    email: Option<String>,
     #[serde(default)]
     events: Vec<String>,
     timeout_secs: Option<u64>,
@@ -89,7 +84,7 @@ impl CreateChannelInput {
             "kind",
             "Unsupported notification channel provider.",
         ))?;
-        let target = parse_direct_target(kind, self.url, self.timeout_secs)?;
+        let target = parse_direct_target(kind, self.url, self.timeout_secs, self.email)?;
         Ok(CreateChannel {
             space_id: self.space_id,
             project_id: self.project_id,
@@ -104,6 +99,7 @@ fn parse_direct_target(
     kind: ChannelKind,
     url: Option<String>,
     timeout_secs: Option<u64>,
+    email: Option<String>,
 ) -> Result<DirectChannelTarget, ChannelError> {
     match kind {
         ChannelKind::Webhook => Ok(DirectChannelTarget::Webhook {
@@ -112,6 +108,12 @@ fn parse_direct_target(
                 "Webhook URL is required.",
             ))?,
             timeout_secs,
+        }),
+        ChannelKind::Email => Ok(DirectChannelTarget::Email {
+            email: email.ok_or(ChannelError::InvalidInput(
+                "email",
+                "Enter a destination email address.",
+            ))?,
         }),
         ChannelKind::Telegram => Err(ChannelError::InvalidInput(
             "kind",
@@ -158,6 +160,7 @@ struct UpdateChannelInput {
     url: Option<String>,
     timeout_secs: Option<u64>,
     rotate_secret: Option<bool>,
+    email: Option<String>,
 }
 
 async fn providers(
@@ -208,6 +211,7 @@ async fn update(
         url: input.url,
         timeout_secs: input.timeout_secs,
         rotate_secret: input.rotate_secret,
+        email: input.email,
     };
     Ok(Json(channels.update(user.id, id, patch_body).await?))
 }

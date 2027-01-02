@@ -52,6 +52,7 @@ impl RegistrationMode {
 pub(crate) struct RegistrationStatus {
     pub mode: RegistrationMode,
     pub bootstrap: bool,
+    pub smtp_configured: bool,
 }
 
 #[derive(Clone, Serialize)]

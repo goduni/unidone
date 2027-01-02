@@ -6,6 +6,7 @@ pub(crate) mod channels;
 pub(crate) mod comments;
 pub(crate) mod events;
 pub(crate) mod field;
+pub(crate) mod mailer;
 pub(crate) mod moment;
 pub(crate) mod notifications;
 pub(crate) mod projects;

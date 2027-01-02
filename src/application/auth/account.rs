@@ -28,6 +28,12 @@ pub(crate) struct PasswordResetPreview {
     pub expires_at: time::OffsetDateTime,
 }
 
+pub(crate) struct PasswordResetCandidate {
+    pub name: String,
+    pub email: String,
+    pub locale: Locale,
+}
+
 #[derive(serde::Serialize, sqlx::FromRow)]
 pub(crate) struct PersonalToken {
     pub name: String,

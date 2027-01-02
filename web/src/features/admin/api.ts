@@ -73,6 +73,8 @@ export const instanceOverview = object({
     uptime_seconds: num,
     push_devices: num,
     telegram_channels: num,
+    email_channels: num,
+    smtp_configured: bool,
     channels_with_errors: num,
     pending_deliveries: num,
     failed_deliveries: num,
@@ -105,6 +107,7 @@ export const instanceOverview = object({
     default_user_quota_bytes: nullable(num),
     banner: nullable(announcementBanner),
     telegram_configured: bool,
+    smtp_configured: bool,
     web_push_ready: bool,
     version: str,
   }),
@@ -181,6 +184,13 @@ export const cleanupSweepReport = object({
 });
 
 export type CleanupSweepReport = ReturnType<typeof cleanupSweepReport>;
+
+export const adminSmtpTestResult = object({
+  ok: bool,
+  error: nullable(str),
+});
+
+export type AdminSmtpTestResult = ReturnType<typeof adminSmtpTestResult>;
 
 export const adminSettingsStatus = object({
   effective_registration_mode: registrationMode,
@@ -353,6 +363,12 @@ export async function updateAdminSettings(
 export async function triggerStorageCleanup(accountId: string) {
   return cleanupSweepReport(
     await adminRequest(accountId, "storage/cleanup", "POST"),
+  );
+}
+
+export async function sendAdminTestEmail(accountId: string, to: string) {
+  return adminSmtpTestResult(
+    await adminRequest(accountId, "smtp/test", "POST", { to: to.trim() }),
   );
 }
 

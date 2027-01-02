@@ -1,3 +1,4 @@
+mod email;
 mod registry;
 mod telegram;
 mod webhook;
@@ -13,14 +14,16 @@ use crate::{
             UpdateChannel, validate_events, validate_label, validate_webhook_timeout,
         },
         events::LiveHub,
+        mailer::{Mailer, normalize_email_address},
         shutdown::Shutdown,
     },
     domain::locale::Locale,
 };
+use email::EmailProvider;
 use registry::ChannelRegistry;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use sqlx::{FromRow, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{Error as SqlxError, FromRow, PgExecutor, PgPool, Postgres, Transaction};
 use std::{error::Error, io, sync::Arc};
 use telegram::{TelegramConfig, TelegramProvider};
 use time::{Duration, OffsetDateTime};
@@ -35,6 +38,14 @@ type ConfigPatchResult = Result<(Value, Option<String>), ChannelError>;
 type UpdatePrep = Result<(ChannelUpdatePlan, Option<String>), ChannelError>;
 type SecretRotation = Result<(String, Option<String>), ChannelError>;
 
+pub(crate) struct ChannelsSetup<'cfg> {
+    pub pool: PgPool,
+    pub public_host: Option<&'cfg str>,
+    pub mailer: Arc<Mailer>,
+    pub events: LiveHub,
+    pub shutdown: Shutdown,
+}
+
 pub(crate) struct CreateLinkRequest {
     pub kind: ChannelKind,
     pub target_kind: LinkTargetKind,
@@ -47,6 +58,7 @@ pub(crate) struct NotificationChannels {
     registry: ChannelRegistry,
     webhook: Arc<WebhookProvider>,
     public_base_url: Option<String>,
+    events: LiveHub,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -96,27 +108,23 @@ fn decode_kind(raw: &str) -> Result<ChannelKind, ChannelError> {
 }
 
 impl NotificationChannels {
-    pub(crate) fn configured(
-        pool: PgPool,
-        public_host: Option<&str>,
-        events: LiveHub,
-        shutdown: Shutdown,
-    ) -> Setup<Arc<Self>> {
-        let setup = setup_providers()?;
-        let public_base_url = normalize_public_base(public_host);
+    pub(crate) fn configured(setup: ChannelsSetup<'_>) -> Setup<Arc<Self>> {
+        let providers = setup_providers(setup.mailer)?;
+        let public_base_url = normalize_public_base(setup.public_host);
         let tasks = spawn_workers(WorkerSpawn {
-            pool: &pool,
-            registry: &setup.registry,
-            telegram: setup.active_telegram,
+            pool: &setup.pool,
+            registry: &providers.registry,
+            telegram: providers.active_telegram,
             public_base_url: public_base_url.as_deref(),
-            events,
-            shutdown,
+            events: setup.events.clone(),
+            shutdown: setup.shutdown,
         });
         Ok(Arc::new(Self {
-            pool,
-            registry: setup.registry,
-            webhook: setup.webhook,
+            pool: setup.pool,
+            registry: providers.registry,
+            webhook: providers.webhook,
             public_base_url,
+            events: setup.events,
             tasks,
         }))
     }
@@ -142,20 +150,32 @@ impl NotificationChannels {
         request: CreateChannel,
     ) -> Result<ChannelWithSecret, ChannelError> {
         verify_scope_permission(&self.pool, actor, request.space_id, request.project_id).await?;
-        let label = validate_label(&request.label)?;
+        let created = self.create_direct_target(actor, request).await?;
+        broadcast_channel_change(
+            &self.events,
+            actor,
+            created.channel.space_id,
+            created.channel.project_id,
+        );
+        Ok(created)
+    }
+
+    async fn create_direct_target(
+        &self,
+        actor: Uuid,
+        request: CreateChannel,
+    ) -> Result<ChannelWithSecret, ChannelError> {
         let events = validate_events(request.events)?;
+        let scope = ChannelScope::new(actor, request.space_id, request.project_id);
         match request.target {
             DirectChannelTarget::Webhook { url, timeout_secs } => {
-                let draft = WebhookDraft {
-                    actor,
-                    space_id: request.space_id,
-                    project_id: request.project_id,
-                    label,
-                    events,
-                    url,
-                    timeout_secs,
-                };
+                let spec = WebhookSpec { url, timeout_secs };
+                let draft = WebhookDraft::build(scope, &request.label, events, spec)?;
                 self.create_webhook(draft).await
+            }
+            DirectChannelTarget::Email { email } => {
+                let draft = EmailDraft::new(scope, request.label, events, email);
+                self.create_email(draft).await
             }
         }
     }
@@ -176,6 +196,16 @@ impl NotificationChannels {
         Ok(ChannelWithSecret {
             channel: view,
             signing_secret: Some(secret),
+        })
+    }
+
+    async fn create_email(&self, draft: EmailDraft) -> Result<ChannelWithSecret, ChannelError> {
+        let _ = self.require_configured(ChannelKind::Email)?;
+        let prepared = prepare_email_channel(draft)?;
+        let view = insert_email_channel(&self.pool, prepared).await?;
+        Ok(ChannelWithSecret {
+            channel: view,
+            signing_secret: None,
         })
     }
 
@@ -215,6 +245,7 @@ impl NotificationChannels {
         tx.commit()
             .await
             .map_err(ChannelError::storage("commit channel update transaction"))?;
+        broadcast_channel_change(&self.events, actor, view.space_id, view.project_id);
         Ok(ChannelWithSecret {
             channel: view,
             signing_secret: rotated_secret,
@@ -222,12 +253,13 @@ impl NotificationChannels {
     }
 
     pub(crate) async fn delete(&self, actor: Uuid, channel_id: Uuid) -> Result<(), ChannelError> {
-        let _ = load_authorized_channel(&self.pool, actor, channel_id).await?;
+        let existing = load_authorized_channel(&self.pool, actor, channel_id).await?;
         let _ = sqlx::query("DELETE FROM notification_channels WHERE id = $1")
             .bind(channel_id)
             .execute(&self.pool)
             .await
             .map_err(ChannelError::storage("delete notification channel"))?;
+        broadcast_channel_change(&self.events, actor, existing.space_id, existing.project_id);
         Ok(())
     }
 
@@ -272,14 +304,69 @@ struct ProviderSetup {
     webhook: Arc<WebhookProvider>,
 }
 
-struct WebhookDraft {
+#[derive(Clone, Copy)]
+struct ChannelScope {
     actor: Uuid,
     space_id: Option<Uuid>,
     project_id: Option<Uuid>,
+}
+
+impl ChannelScope {
+    const fn new(actor: Uuid, space_id: Option<Uuid>, project_id: Option<Uuid>) -> Self {
+        Self {
+            actor,
+            space_id,
+            project_id,
+        }
+    }
+}
+
+struct WebhookSpec {
+    url: String,
+    timeout_secs: Option<u64>,
+}
+
+struct WebhookDraft {
+    scope: ChannelScope,
     label: String,
     events: Vec<String>,
     url: String,
     timeout_secs: Option<u64>,
+}
+
+impl WebhookDraft {
+    fn build(
+        scope: ChannelScope,
+        raw_label: &str,
+        events: Vec<String>,
+        spec: WebhookSpec,
+    ) -> Result<Self, ChannelError> {
+        Ok(Self {
+            scope,
+            label: validate_label(raw_label)?,
+            events,
+            url: spec.url,
+            timeout_secs: spec.timeout_secs,
+        })
+    }
+}
+
+struct EmailDraft {
+    scope: ChannelScope,
+    label: String,
+    events: Vec<String>,
+    email: String,
+}
+
+impl EmailDraft {
+    const fn new(scope: ChannelScope, label: String, events: Vec<String>, email: String) -> Self {
+        Self {
+            scope,
+            label,
+            events,
+            email,
+        }
+    }
 }
 
 struct PendingToken<'req> {
@@ -295,12 +382,26 @@ struct ChannelMetaUpdate {
     events: Vec<String>,
 }
 
+struct PreparedEmailChannel {
+    id: Uuid,
+    actor: Uuid,
+    space_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+    label: String,
+    events: Vec<String>,
+    config: Value,
+    external_key: String,
+}
+
+struct ChannelConfigUpdate {
+    meta: ChannelMetaUpdate,
+    config: Value,
+    external_key: Option<String>,
+}
+
 enum ChannelUpdatePlan {
     MetaOnly(ChannelMetaUpdate),
-    WithConfig {
-        meta: ChannelMetaUpdate,
-        config: Value,
-    },
+    WithConfig(ChannelConfigUpdate),
 }
 
 #[derive(Clone, Copy)]
@@ -351,22 +452,78 @@ fn plan_channel_update(
     existing: ChannelRow,
     patch: UpdateChannel,
 ) -> UpdatePrep {
-    let meta = ChannelMetaUpdate {
-        label: patch
-            .label
-            .as_deref()
-            .map_or(Ok(existing.label), validate_label)?,
-        enabled: patch.enabled.unwrap_or(existing.enabled),
-        events: patch.events.map_or(Ok(existing.events), validate_events)?,
-    };
+    let meta = build_meta_update(&existing, &patch)?;
     let webhook_patch =
         WebhookConfigPatch::from_update(patch.url, patch.timeout_secs, patch.rotate_secret);
+    if webhook_patch.has_changes() && patch.email.is_some() {
+        return Err(ChannelError::InvalidInput(
+            "email",
+            "Cannot combine webhook and email fields in one update.",
+        ));
+    }
+    if let Some(raw_email) = patch.email.as_deref() {
+        return plan_email_update(meta, &existing.kind, raw_email);
+    }
     if !webhook_patch.has_changes() {
         return Ok((ChannelUpdatePlan::MetaOnly(meta), None));
     }
-    let stored = decode_stored_webhook(existing.config)?;
-    let (config, rotated) = patch_webhook_config(policy, stored, &webhook_patch)?;
-    Ok((ChannelUpdatePlan::WithConfig { meta, config }, rotated))
+    plan_webhook_update(policy, meta, existing.config, &webhook_patch)
+}
+
+fn build_meta_update(
+    existing: &ChannelRow,
+    patch: &UpdateChannel,
+) -> Result<ChannelMetaUpdate, ChannelError> {
+    Ok(ChannelMetaUpdate {
+        label: patch
+            .label
+            .as_deref()
+            .map_or_else(|| Ok(existing.label.clone()), validate_label)?,
+        enabled: patch.enabled.unwrap_or(existing.enabled),
+        events: patch
+            .events
+            .clone()
+            .map_or_else(|| Ok(existing.events.clone()), validate_events)?,
+    })
+}
+
+fn plan_webhook_update(
+    policy: webhook::ssrf::WebhookPolicy,
+    meta: ChannelMetaUpdate,
+    raw_config: Value,
+    patch: &WebhookConfigPatch,
+) -> UpdatePrep {
+    let stored = decode_stored_webhook(raw_config)?;
+    let (config, rotated) = patch_webhook_config(policy, stored, patch)?;
+    Ok((
+        ChannelUpdatePlan::WithConfig(ChannelConfigUpdate {
+            meta,
+            config,
+            external_key: None,
+        }),
+        rotated,
+    ))
+}
+
+fn plan_email_update(meta: ChannelMetaUpdate, raw_kind: &str, raw_email: &str) -> UpdatePrep {
+    if decode_kind(raw_kind)? != ChannelKind::Email {
+        return Err(ChannelError::InvalidInput(
+            "email",
+            "Only email channels have a destination email address.",
+        ));
+    }
+    let email = normalize_email_address(raw_email)
+        .map_err(|_invalid| ChannelError::InvalidInput("email", "Enter a valid email address."))?;
+    let external_key = email.to_ascii_lowercase();
+    let config = serialize_email_config(email)?;
+    Ok((
+        ChannelUpdatePlan::WithConfig(ChannelConfigUpdate {
+            meta,
+            config,
+            external_key: Some(external_key),
+        }),
+        None,
+    ))
 }
 
 fn patch_webhook_config(
@@ -406,10 +563,12 @@ fn decode_stored_webhook(raw_config: Value) -> Result<StoredWebhook, ChannelErro
             secret,
             timeout_secs,
         }),
-        ChannelConfig::Telegram { .. } => Err(ChannelError::InvalidInput(
-            "url",
-            "URL, timeout, and secret rotation apply only to webhook channels.",
-        )),
+        ChannelConfig::Telegram { .. } | ChannelConfig::Email { .. } => {
+            Err(ChannelError::InvalidInput(
+                "url",
+                "URL, timeout, and secret rotation apply only to webhook channels.",
+            ))
+        }
     }
 }
 
@@ -446,8 +605,59 @@ fn resolve_rotated_secret(current: String, action: SecretRotationAction) -> Secr
 fn status_bot_username(status: ChannelProviderStatus) -> Option<String> {
     match status.details {
         ProviderDetails::Telegram { bot_username, .. } => bot_username,
-        ProviderDetails::Webhook { .. } => None,
+        ProviderDetails::Webhook { .. } | ProviderDetails::Email { .. } => None,
     }
+}
+
+fn prepare_email_channel(draft: EmailDraft) -> Result<PreparedEmailChannel, ChannelError> {
+    let email = normalize_email_address(&draft.email)
+        .map_err(|_invalid| ChannelError::InvalidInput("email", "Enter a valid email address."))?;
+    let label = validate_label(email_label(&draft.label, &email))?;
+    let external_key = email.to_ascii_lowercase();
+    let config = serialize_email_config(email)?;
+    Ok(PreparedEmailChannel {
+        id: Uuid::new_v4(),
+        actor: draft.scope.actor,
+        space_id: draft.scope.space_id,
+        project_id: draft.scope.project_id,
+        label,
+        events: draft.events,
+        config,
+        external_key,
+    })
+}
+
+fn email_label<'text>(draft_label: &'text str, email: &'text str) -> &'text str {
+    if draft_label.trim().is_empty() {
+        email
+    } else {
+        draft_label
+    }
+}
+
+fn serialize_email_config(email: String) -> Result<Value, ChannelError> {
+    serde_json::to_value(ChannelConfig::Email { email })
+        .map_err(ChannelError::storage("serialize email channel config"))
+}
+
+async fn insert_email_channel(
+    pool: &PgPool,
+    prepared: PreparedEmailChannel,
+) -> Result<ChannelView, ChannelError> {
+    sqlx::query_as::<_, ChannelRow>(INSERT_DIRECT_CHANNEL_SQL)
+        .bind(prepared.id)
+        .bind(ChannelKind::Email.as_str())
+        .bind(prepared.actor)
+        .bind(prepared.space_id)
+        .bind(prepared.project_id)
+        .bind(prepared.label)
+        .bind(prepared.events)
+        .bind(prepared.config)
+        .bind(prepared.external_key)
+        .fetch_one(pool)
+        .await
+        .map_err(map_channel_write_error("create notification channel"))?
+        .into_view()
 }
 
 async fn persist_webhook_channel(
@@ -482,7 +692,7 @@ async fn count_scope_webhooks(
     tx: &mut Transaction<'_, Postgres>,
     draft: &WebhookDraft,
 ) -> Result<i64, ChannelError> {
-    match (draft.space_id, draft.project_id) {
+    match (draft.scope.space_id, draft.scope.project_id) {
         (Some(space), Some(project)) => sqlx::query_scalar(COUNT_PROJECT_WEBHOOKS_SQL)
             .bind(space)
             .bind(project)
@@ -495,7 +705,7 @@ async fn count_scope_webhooks(
             .await
             .map_err(ChannelError::storage("count space webhook channels")),
         (None, _) => sqlx::query_scalar(COUNT_PERSONAL_WEBHOOKS_SQL)
-            .bind(draft.actor)
+            .bind(draft.scope.actor)
             .fetch_one(&mut **tx)
             .await
             .map_err(ChannelError::storage("count personal webhook channels")),
@@ -514,9 +724,9 @@ async fn insert_webhook_channel<'exec, E: PgExecutor<'exec>>(
     sqlx::query_as::<_, ChannelRow>(INSERT_DIRECT_CHANNEL_SQL)
         .bind(channel_id)
         .bind(ChannelKind::Webhook.as_str())
-        .bind(draft.actor)
-        .bind(draft.space_id)
-        .bind(draft.project_id)
+        .bind(draft.scope.actor)
+        .bind(draft.scope.space_id)
+        .bind(draft.scope.project_id)
         .bind(&draft.label)
         .bind(&draft.events)
         .bind(serialized)
@@ -534,8 +744,8 @@ async fn save_channel_update<'exec, E: PgExecutor<'exec>>(
 ) -> Result<ChannelView, ChannelError> {
     match plan {
         ChannelUpdatePlan::MetaOnly(meta) => save_channel_meta(executor, channel_id, meta).await,
-        ChannelUpdatePlan::WithConfig { meta, config } => {
-            save_channel_with_config(executor, channel_id, meta, config).await
+        ChannelUpdatePlan::WithConfig(update) => {
+            save_channel_with_config(executor, channel_id, update).await
         }
     }
 }
@@ -552,36 +762,62 @@ async fn save_channel_meta<'exec, E: PgExecutor<'exec>>(
         .bind(meta.events)
         .fetch_one(executor)
         .await
-        .map_err(ChannelError::storage("update notification channel"))?
+        .map_err(map_channel_write_error("update notification channel"))?
         .into_view()
 }
 
 async fn save_channel_with_config<'exec, E: PgExecutor<'exec>>(
     executor: E,
     channel_id: Uuid,
-    meta: ChannelMetaUpdate,
-    config: Value,
+    update: ChannelConfigUpdate,
 ) -> Result<ChannelView, ChannelError> {
     sqlx::query_as::<_, ChannelRow>(UPDATE_CHANNEL_WITH_CONFIG_SQL)
         .bind(channel_id)
-        .bind(meta.label)
-        .bind(meta.enabled)
-        .bind(meta.events)
-        .bind(config)
+        .bind(update.meta.label)
+        .bind(update.meta.enabled)
+        .bind(update.meta.events)
+        .bind(update.config)
+        .bind(update.external_key)
         .fetch_one(executor)
         .await
-        .map_err(ChannelError::storage("update notification channel"))?
+        .map_err(map_channel_write_error("update notification channel"))?
         .into_view()
 }
 
-fn setup_providers() -> Setup<ProviderSetup> {
+fn map_channel_write_error(operation: &'static str) -> impl FnOnce(SqlxError) -> ChannelError {
+    move |error| {
+        if let Some(db) = error.as_database_error()
+            && db.code().as_deref() == Some("23505")
+        {
+            return ChannelError::Conflict;
+        }
+        ChannelError::storage(operation)(error)
+    }
+}
+
+fn broadcast_channel_change(
+    events: &LiveHub,
+    actor: Uuid,
+    space_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+) {
+    match (space_id, project_id) {
+        (Some(space), Some(project)) => events.project_changed(space, project),
+        (Some(space), None) => events.space_changed(space),
+        (None, _) => events.inbox_changed(actor),
+    }
+}
+
+fn setup_providers(mailer: Arc<Mailer>) -> Setup<ProviderSetup> {
     let telegram_cfg = TelegramConfig::from_env();
     let telegram_enabled = telegram_cfg.is_some();
     let telegram = Arc::new(TelegramProvider::new(telegram_cfg)?);
     let webhook = Arc::new(WebhookProvider::new(WebhookSettings::from_env()));
+    let email = Arc::new(EmailProvider::new(mailer));
     let mut registry = ChannelRegistry::new();
     registry.register(telegram.clone());
     registry.register(webhook.clone());
+    registry.register(email);
     Ok(ProviderSetup {
         registry,
         active_telegram: telegram_enabled.then_some(telegram),
@@ -890,11 +1126,11 @@ fn build_provider_deep_link(
             LinkTargetKind::Group => Some(format!("https://t.me/{username}?startgroup={token}")),
             LinkTargetKind::Channel => None,
         },
-        ChannelKind::Webhook => None,
+        ChannelKind::Webhook | ChannelKind::Email => None,
     }
 }
 
-fn normalize_public_base(host: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_public_base(host: Option<&str>) -> Option<String> {
     let trimmed = host?.trim();
     if trimmed.is_empty() {
         return None;
@@ -961,6 +1197,7 @@ const UPDATE_CHANNEL_META_SQL: &str = "UPDATE notification_channels
 
 const UPDATE_CHANNEL_WITH_CONFIG_SQL: &str = "UPDATE notification_channels
      SET label = $2, enabled = $3, events = $4, config = $5,
+         external_key = COALESCE($6, external_key),
          last_error = CASE WHEN $3 THEN NULL ELSE last_error END,
          updated_at = now()
      WHERE id = $1
@@ -993,18 +1230,34 @@ const VERIFY_SPACE_MANAGER_SQL: &str = "SELECT EXISTS(
 #[cfg(test)]
 mod tests {
     use super::{
-        ChannelConfig, ChannelError, ChannelKind, ChannelRegistry, ChannelRow, ChannelUpdatePlan,
-        TelegramProvider, UpdateChannel, WebhookProvider, WebhookSettings, ensure_webhook_quota,
-        plan_channel_update,
+        ChannelConfig, ChannelError, ChannelKind, ChannelRegistry, ChannelRow, ChannelScope,
+        ChannelUpdatePlan, EmailDraft, TelegramProvider, UpdateChannel, WebhookProvider,
+        WebhookSettings, ensure_webhook_quota, plan_channel_update, prepare_email_channel,
+        setup_providers,
     };
     use crate::{
-        application::channels::{ChannelMetadata, MAX_WEBHOOKS_PER_SCOPE},
+        application::{
+            channels::{
+                ChannelMetadata, MAX_WEBHOOKS_PER_SCOPE, ProviderDetails, ProviderSetupMode,
+            },
+            mailer::{EmailMessage, MailError, MailTransport, Mailer},
+        },
         infrastructure::channels::webhook::ssrf::WebhookPolicy,
     };
+    use async_trait::async_trait;
     use serde_json::json;
     use std::sync::Arc;
     use time::OffsetDateTime;
     use uuid::Uuid;
+
+    struct NoopTransport;
+
+    #[async_trait]
+    impl MailTransport for NoopTransport {
+        async fn send(&self, _message: &EmailMessage) -> Result<(), MailError> {
+            Ok(())
+        }
+    }
 
     fn sample_channel_row(kind: &str, config: serde_json::Value) -> ChannelRow {
         ChannelRow {
@@ -1023,16 +1276,25 @@ mod tests {
         }
     }
 
+    fn empty_update() -> UpdateChannel {
+        UpdateChannel {
+            label: None,
+            enabled: None,
+            events: None,
+            url: None,
+            timeout_secs: None,
+            rotate_secret: None,
+            email: None,
+        }
+    }
+
     #[test]
     fn meta_only_patch_never_touches_channel_config() {
         let row = sample_channel_row("telegram", json!({"corrupt_or_concurrent": true}));
         let patch = UpdateChannel {
             label: Some(String::from("Renamed")),
             enabled: Some(false),
-            events: None,
-            url: None,
-            timeout_secs: None,
-            rotate_secret: None,
+            ..empty_update()
         };
         let (plan, secret) =
             plan_channel_update(WebhookPolicy::strict(), row, patch).expect("meta plan");
@@ -1049,22 +1311,44 @@ mod tests {
             "provider": "webhook", "url": "https://hooks.example.com/v1",
             "secret": "whsec_old", "timeout_secs": 10
         });
-        let row = sample_channel_row("webhook", cfg);
         let patch = UpdateChannel {
-            label: None,
-            enabled: None,
-            events: None,
-            url: None,
             timeout_secs: Some(15),
             rotate_secret: Some(true),
+            ..empty_update()
         };
-        let (plan, secret) =
-            plan_channel_update(WebhookPolicy::strict(), row, patch).expect("config plan");
+        let (plan, secret) = plan_channel_update(
+            WebhookPolicy::strict(),
+            sample_channel_row("webhook", cfg),
+            patch,
+        )
+        .expect("config plan");
         assert!(secret.is_some(), "secret rotated");
         assert!(
-            matches!(plan, ChannelUpdatePlan::WithConfig { .. }),
+            matches!(plan, ChannelUpdatePlan::WithConfig(_)),
             "must write config when timeout or secret changes"
         );
+    }
+
+    #[test]
+    fn email_config_patch_updates_address_and_external_key() {
+        let cfg = json!({"provider": "email", "email": "old@example.org"});
+        let patch = UpdateChannel {
+            email: Some(String::from(" Team@Example.ORG ")),
+            ..empty_update()
+        };
+        let (plan, secret) = plan_channel_update(
+            WebhookPolicy::strict(),
+            sample_channel_row("email", cfg),
+            patch,
+        )
+        .expect("email plan");
+        assert!(secret.is_none(), "email never rotates signing secret");
+        match plan {
+            ChannelUpdatePlan::WithConfig(update) => {
+                assert_eq!(update.external_key.as_deref(), Some("team@example.org"));
+            }
+            ChannelUpdatePlan::MetaOnly(_) => panic!("expected WithConfig plan"),
+        }
     }
 
     #[test]
@@ -1117,6 +1401,52 @@ mod tests {
         assert!(registry.configured_kinds().is_empty(), "none configured");
         registry.register(webhook);
         assert_eq!(registry.configured_kinds(), vec!["webhook"]);
+    }
+
+    #[tokio::test]
+    async fn setup_providers_registers_email_with_typed_details() {
+        let mailer = Arc::new(Mailer::with_transport(
+            String::from("Unidone <no-reply@example.org>"),
+            Arc::new(NoopTransport),
+        ));
+        let providers = setup_providers(mailer).expect("provider setup");
+        let statuses = providers.registry.statuses().await;
+        let email_status = statuses
+            .iter()
+            .find(|status| status.kind == ChannelKind::Email)
+            .expect("email provider status");
+        assert!(email_status.configured);
+        assert_eq!(email_status.setup_mode, ProviderSetupMode::Direct);
+        assert_eq!(
+            email_status.details,
+            ProviderDetails::Email {
+                from_address: Some(String::from("Unidone <no-reply@example.org>")),
+            }
+        );
+    }
+
+    #[test]
+    fn prepares_email_channel_and_decodes_metadata() {
+        let draft = EmailDraft {
+            scope: ChannelScope {
+                actor: Uuid::new_v4(),
+                space_id: None,
+                project_id: None,
+            },
+            label: String::new(),
+            events: vec![String::from("tasks")],
+            email: String::from(" Alerts@Example.ORG "),
+        };
+        let prepared = prepare_email_channel(draft).expect("valid email channel");
+        assert_eq!(prepared.label, "Alerts@Example.ORG");
+        assert_eq!(prepared.external_key, "alerts@example.org");
+        let view = sample_channel_row("email", prepared.config)
+            .into_view()
+            .expect("email view");
+        let expected = ChannelMetadata::Email {
+            email: String::from("Alerts@Example.ORG"),
+        };
+        assert_eq!(view.metadata, expected);
     }
 
     #[test]

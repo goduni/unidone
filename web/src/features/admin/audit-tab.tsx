@@ -73,6 +73,11 @@ function actionLabel(
         text: tr("Запущена очистка S3", "Triggered S3 cleanup"),
         tone: "good",
       };
+    case "smtp.test_sent":
+      return {
+        text: tr("Проверка SMTP-почты", "SMTP test email"),
+        tone: "accent",
+      };
     default:
       return { text: action, tone: "muted" };
   }
@@ -113,6 +118,15 @@ function detailSummary(
     const count = details["revoked_sessions"];
     if (typeof count === "number") {
       return tr("сессий: {count}", "sessions: {count}", { count });
+    }
+  }
+  if (entry.action === "smtp.test_sent") {
+    const recipient = details["to"];
+    const ok = details["ok"];
+    if (typeof recipient === "string") {
+      return ok === true
+        ? tr("{to} · доставлено", "{to} · delivered", { to: recipient })
+        : tr("{to} · ошибка", "{to} · failed", { to: recipient });
     }
   }
   if (entry.action === "user.tokens_revoked") {

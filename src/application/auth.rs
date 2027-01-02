@@ -20,7 +20,7 @@ mod session;
 use account::validate_token_name;
 pub(crate) use account::{
     AccountFlags, AccountKind, AccountRole, AccountSummary, ActorProfile, IssuedToken,
-    PasswordResetPreview, PersonalToken, TokenActor,
+    PasswordResetCandidate, PasswordResetPreview, PersonalToken, TokenActor,
 };
 use bots::validate_bot_name;
 pub(crate) use bots::{
@@ -36,8 +36,14 @@ pub(crate) use invites::{
 pub(crate) use ports::{Accounts, InsertAccount, Passwords};
 pub(crate) use session::{AuthenticatedSession, SessionRefresh, SessionTtl};
 
-use crate::{User, UserProfile, domain::locale::Locale};
-use std::{sync::Arc, time::SystemTime};
+use crate::{
+    User, UserProfile,
+    application::mailer::{Mailer, build_password_reset_email, normalize_email_address},
+    domain::locale::Locale,
+};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::{io, sync::Arc, time::SystemTime};
+use time::{Duration, OffsetDateTime};
 
 pub(crate) struct RegisterAccount {
     pub profile: UserProfile,
@@ -50,6 +56,8 @@ pub(crate) struct RegisterAccount {
 pub(crate) struct Auth {
     accounts: Arc<dyn Accounts>,
     passwords: Arc<dyn Passwords>,
+    mailer: Arc<Mailer>,
+    public_base_url: Option<String>,
     mode: RegistrationMode,
     session_ttl: SessionTtl,
 }
@@ -64,9 +72,21 @@ impl Auth {
         Self {
             accounts: Arc::new(accounts),
             passwords: Arc::new(passwords),
+            mailer: Arc::new(Mailer::disabled()),
+            public_base_url: None,
             mode,
             session_ttl,
         }
+    }
+
+    pub(crate) fn with_mailer(
+        mut self,
+        mailer: Arc<Mailer>,
+        public_base_url: Option<String>,
+    ) -> Self {
+        self.mailer = mailer;
+        self.public_base_url = public_base_url;
+        self
     }
 
     pub(crate) const fn session_ttl(&self) -> SessionTtl {
@@ -79,7 +99,61 @@ impl Auth {
         Ok(RegistrationStatus {
             mode,
             bootstrap: !has_users,
+            smtp_configured: self.mailer.is_configured(),
         })
+    }
+
+    pub(crate) async fn request_password_reset(
+        &self,
+        raw_email: &str,
+        preferred_locale: Option<Locale>,
+    ) -> Result<(), AuthError> {
+        if !self.mailer.is_configured() {
+            return Err(AuthError::SmtpNotConfigured);
+        }
+        let Ok(email) = normalize_email_address(raw_email) else {
+            return Ok(());
+        };
+        let token = generate_reset_token()?;
+        let expires_at = self_service_reset_expiry()?;
+        let Some(candidate) = self
+            .accounts
+            .create_self_service_password_reset(&email, &token, expires_at)
+            .await?
+        else {
+            return Ok(());
+        };
+        self.deliver_reset_email(&candidate, &token, preferred_locale)
+            .await;
+        Ok(())
+    }
+
+    async fn deliver_reset_email(
+        &self,
+        candidate: &PasswordResetCandidate,
+        token: &str,
+        preferred_locale: Option<Locale>,
+    ) {
+        let base = self.resolve_public_base();
+        let reset_url = format!("{base}/reset-password?token={token}");
+        let locale = preferred_locale.unwrap_or(candidate.locale);
+        let outbound =
+            build_password_reset_email(&candidate.email, &candidate.name, &reset_url, locale);
+        if let Err(error) = self.mailer.send(&outbound).await {
+            tracing::warn!(error = %error, "failed to send self-service password reset email");
+        }
+    }
+
+    fn resolve_public_base(&self) -> &str {
+        self.public_base_url.as_deref().map_or_else(
+            || {
+                tracing::warn!(
+                    "MCP_PUBLIC_HOST / UNIDONE_HOST is not set; using http://localhost:3000 in password reset link"
+                );
+                "http://localhost:3000"
+            },
+            |configured| configured.trim_end_matches('/'),
+        )
     }
 
     async fn effective_mode(&self) -> Result<RegistrationMode, AuthError> {
@@ -359,4 +433,19 @@ fn validate_password(password: &str) -> Result<(), AuthError> {
     } else {
         Ok(())
     }
+}
+
+fn generate_reset_token() -> Result<String, AuthError> {
+    let mut secret = [0_u8; 32];
+    getrandom::fill(&mut secret).map_err(AuthError::internal("generate password reset token"))?;
+    Ok(URL_SAFE_NO_PAD.encode(secret))
+}
+
+fn self_service_reset_expiry() -> Result<OffsetDateTime, AuthError> {
+    OffsetDateTime::now_utc()
+        .checked_add(Duration::hours(1))
+        .ok_or_else(|| AuthError::Internal {
+            operation: "compute password reset expiry",
+            source: Box::new(io::Error::other("expiry timestamp overflow")),
+        })
 }
