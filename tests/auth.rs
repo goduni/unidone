@@ -136,8 +136,9 @@ mod tests {
         assert_eq!(account["login"], login);
         assert_eq!(account["locale"], "ru");
         assert_eq!(account.get("avatar_url"), Some(&Value::Null));
+        assert_eq!(account.get("email"), Some(&Value::Null));
         assert!(account["is_admin"].is_boolean());
-        assert_eq!(account.as_object().expect("account fields").len(), 6);
+        assert_eq!(account.as_object().expect("account fields").len(), 7);
     }
 
     fn expected_session_ttl_days() -> u64 {
@@ -644,5 +645,121 @@ mod tests {
             post(api, LOGIN, &credentials).await.status(),
             StatusCode::UNAUTHORIZED
         );
+    }
+
+    async fn sign_in_with_agent(api: &Router, login: &str, user_agent: &str) -> String {
+        let credentials = json!({"login": login, "password": PASSWORD});
+        let request = Request::post(LOGIN)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::USER_AGENT, user_agent)
+            .body(Body::from(credentials.to_string()))
+            .expect("login request");
+        let response = api.clone().oneshot(request).await.expect("router");
+        assert_eq!(response.status(), StatusCode::OK);
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .expect("ASCII cookie")
+            .split(';')
+            .next()
+            .expect("session cookie")
+            .to_owned()
+    }
+
+    async fn patch_email(api: &Router, cookie: &str, email: Value) -> Response {
+        account_request(
+            api,
+            Request::patch("/api/auth/profile"),
+            cookie,
+            &json!({"email": email}),
+        )
+        .await
+    }
+
+    async fn assert_email_problem(
+        api: &Router,
+        cookie: &str,
+        email: Value,
+        expected: (StatusCode, &str),
+    ) {
+        let resp = patch_email(api, cookie, email).await;
+        assert_eq!(resp.status(), expected.0);
+        assert_eq!(body(resp).await["code"], json!(expected.1));
+    }
+
+    async fn assert_email_saved(api: &Router, cookie: &str, email: Value) {
+        let resp = patch_email(api, cookie, email.clone()).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body(resp).await["email"], email);
+    }
+
+    async fn register_and_sign_in(api: &Router) -> String {
+        let login = Uuid::new_v4().to_string();
+        let account = register(api, &login).await;
+        sign_in(api, &login, &account).await
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+    async fn profile_email_updates_clears_and_rejects_duplicates() {
+        let url = env::var("AUTH_TEST_DATABASE_URL").expect("dedicated migrated database");
+        let api = unidone::auth_api(&url).await.expect("auth API");
+        let (first, second) = (
+            register_and_sign_in(&api).await,
+            register_and_sign_in(&api).await,
+        );
+        let email = format!("user-{}@example.org", Uuid::new_v4());
+        let bad = (StatusCode::UNPROCESSABLE_ENTITY, "invalid_email");
+        assert_email_problem(&api, &first, json!("invalid-address"), bad).await;
+        assert_email_saved(&api, &first, json!(email)).await;
+        assert_eq!(current_account(&api, &first).await["email"], json!(email));
+        let conflict = (StatusCode::CONFLICT, "email_taken");
+        assert_email_problem(&api, &second, json!(email.to_uppercase()), conflict).await;
+        assert_email_saved(&api, &first, Value::Null).await;
+        assert_email_saved(&api, &second, json!(email)).await;
+    }
+
+    async fn find_session_id_by_agent(api: &Router, cookie: &str, expected_agent: &str) -> String {
+        let resp = account_request(
+            api,
+            Request::get("/api/auth/sessions"),
+            cookie,
+            &Value::Null,
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let listed = body(resp).await;
+        let rows = listed.as_array().expect("sessions array");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["is_current"], json!(true));
+        rows.iter()
+            .find(|row| row["user_agent"] == json!(expected_agent))
+            .expect("target session")["id"]
+            .as_str()
+            .expect("uuid string")
+            .to_owned()
+    }
+
+    async fn delete_sessions_path(api: &Router, cookie: &str, path: &str) {
+        let resp = account_request(api, Request::delete(path), cookie, &Value::Null).await;
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+    async fn active_sessions_list_and_revoke_other_devices() {
+        let url = env::var("AUTH_TEST_DATABASE_URL").expect("dedicated migrated database");
+        let api = unidone::auth_api(&url).await.expect("auth API");
+        let login = Uuid::new_v4().to_string();
+        let _ = register(&api, &login).await;
+        let desktop = sign_in_with_agent(&api, &login, "Mozilla/5.0 Chrome/130").await;
+        let phone = sign_in_with_agent(&api, &login, "Mozilla/5.0 Safari/605").await;
+        let tablet = sign_in_with_agent(&api, &login, "Mozilla/5.0 Firefox/131").await;
+        let phone_id = find_session_id_by_agent(&api, &desktop, "Mozilla/5.0 Safari/605").await;
+        delete_sessions_path(&api, &desktop, &format!("/api/auth/sessions/{phone_id}")).await;
+        assert_unauthorized_session(&api, &phone).await;
+        assert_eq!(session(&api, &tablet).await.status(), StatusCode::OK);
+        delete_sessions_path(&api, &desktop, "/api/auth/sessions").await;
+        assert_unauthorized_session(&api, &tablet).await;
+        assert_eq!(session(&api, &desktop).await.status(), StatusCode::OK);
     }
 }

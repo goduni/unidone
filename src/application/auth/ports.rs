@@ -1,8 +1,9 @@
 use super::{
-    AcceptedInvite, AccountRole, AccountSummary, ActorProfile, AuthenticatedSession, InvitePreview,
-    IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetCandidate,
-    PasswordResetPreview, PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount,
-    SessionTtl, TokenActor, ValidatedInvite, ValidatedServiceAccount, error::AuthError,
+    AcceptedInvite, AccountRole, AccountSummary, ActiveSession, ActorProfile, AuthenticatedSession,
+    InvitePreview, IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability,
+    PasswordResetCandidate, PasswordResetPreview, PersonalToken, ProfileUpdate, RegistrationInvite,
+    RegistrationMode, ServiceAccount, SessionRevocation, SessionTtl, TokenActor, ValidatedInvite,
+    ValidatedServiceAccount, error::AuthError,
 };
 use crate::{User, domain::locale::Locale};
 use async_trait::async_trait;
@@ -67,8 +68,7 @@ pub(crate) trait Accounts: Send + Sync {
     async fn update_profile(
         &self,
         user: Uuid,
-        name: Option<&str>,
-        locale: Option<Locale>,
+        update: ProfileUpdate<'_>,
     ) -> Result<AccountSummary, AuthError>;
     async fn replace_password(
         &self,
@@ -90,6 +90,7 @@ pub(crate) trait Accounts: Send + Sync {
         &self,
         user: &User,
         ttl: SessionTtl,
+        user_agent: Option<&str>,
     ) -> Result<(AccountSummary, String), AuthError>;
     async fn end_session(&self, token: &str, endpoints: &[String]) -> Result<(), AuthError>;
     /// Resolves a live session for an active user, extending it when past half its lifetime.
@@ -98,6 +99,19 @@ pub(crate) trait Accounts: Send + Sync {
         token: &str,
         ttl: SessionTtl,
     ) -> Result<Option<AuthenticatedSession>, AuthError>;
+    async fn list_sessions(
+        &self,
+        user: Uuid,
+        current_token: &str,
+    ) -> Result<Vec<ActiveSession>, AuthError>;
+    async fn revoke_other_sessions(&self, user: Uuid, current_token: &str)
+    -> Result<(), AuthError>;
+    async fn revoke_session(
+        &self,
+        user: Uuid,
+        session_id: Uuid,
+        current_token: &str,
+    ) -> Result<SessionRevocation, AuthError>;
     async fn actor_profile(&self, user: Uuid) -> Result<Option<ActorProfile>, AuthError>;
 }
 

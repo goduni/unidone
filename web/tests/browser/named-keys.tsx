@@ -13,6 +13,7 @@ const issued: { id: string; name: string; created_at: string }[] = [];
 const browser: Window = window;
 browser.fetch = async (url, init) => {
   if (String(url).endsWith("/connections")) return Response.json([]);
+  if (String(url).endsWith("/sessions")) return Response.json([]);
   if (String(url).endsWith("/invites") || String(url).endsWith("/bots"))
     return new Response(null, { status: 403 });
   if (!String(url).endsWith("/tokens")) return original(url, init);

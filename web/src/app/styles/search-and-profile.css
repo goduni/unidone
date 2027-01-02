@@ -227,6 +227,52 @@ form > fieldset:empty {
 .profile-identity .feedback-error {
   width: 100%;
 }
+.profile-email {
+  flex: 0 0 100%;
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  max-width: 420px;
+}
+.profile-email label {
+  display: grid;
+  gap: var(--space-1);
+}
+.profile-email-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.profile-email-row input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.profile-email small {
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  line-height: 1.45;
+}
+.profile-email output,
+.profile-sessions-notice {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--good);
+  font-size: var(--type-meta);
+}
+.session-current-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--good) 40%, var(--line));
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+  color: var(--good);
+  font-size: var(--type-micro);
+  font-weight: 600;
+  vertical-align: middle;
+}
 .profile-section-head {
   margin-bottom: var(--space-3);
 }

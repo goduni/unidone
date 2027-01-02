@@ -35,6 +35,12 @@ impl From<AuthError> for Problem {
                 "Account credentials could not be prepared.",
             ),
             AuthError::InvalidText(_) => Self::new(invalid, "invalid_profile", message),
+            AuthError::InvalidEmail => {
+                Self::new(invalid, "invalid_email", message).with("field", "email")
+            }
+            AuthError::EmailTaken => {
+                Self::new(StatusCode::CONFLICT, "email_taken", message).with("field", "email")
+            }
             AuthError::ShortPassword => {
                 Self::new(invalid, "password_too_short", message).with("field", "password")
             }

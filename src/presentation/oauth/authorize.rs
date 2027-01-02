@@ -18,7 +18,9 @@ use crate::{
     },
     domain::locale::Locale,
     infrastructure::postgres::oauth::{Connection, RegisteredClient},
-    presentation::http::session::{check_account, locale_from_headers, session_cookie, set_cookie},
+    presentation::http::session::{
+        check_account, locale_from_headers, session_cookie, set_cookie, user_agent_from_headers,
+    },
 };
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::{
@@ -261,6 +263,7 @@ async fn authorize(
         permissions,
         name: &client.name,
         locale: resolve_locale(account.as_ref(), headers),
+        user_agent: user_agent_from_headers(headers),
     };
     let response = flow.respond(oauth, account, decision).await?;
     attach_refresh_if_absent(response, refreshed)
@@ -312,6 +315,7 @@ struct Flow<'request> {
     permissions: Parameters<'request>,
     name: &'request str,
     locale: Locale,
+    user_agent: Option<&'request str>,
 }
 struct Identity {
     account: AccountSummary,
@@ -323,6 +327,7 @@ impl Decision {
         &self,
         auth: &Auth,
         current: Option<AccountSummary>,
+        user_agent: Option<&str>,
     ) -> Result<Identity, AuthError> {
         if let Some(account) = current {
             if self.account_id != Some(account.id) {
@@ -335,7 +340,7 @@ impl Decision {
         }
         let login = self.login.as_deref().ok_or(AuthError::Unauthorized)?;
         let password = self.password.clone().unwrap_or_default();
-        let (account, token) = auth.login(login, password).await?;
+        let (account, token) = auth.login(login, password, user_agent).await?;
         Ok(Identity {
             account,
             cookie: Some(set_cookie(&token, auth.session_ttl())),
@@ -381,7 +386,7 @@ impl Flow<'_> {
         current: Option<AccountSummary>,
         form: Decision,
     ) -> Result<Response, Error> {
-        let identity = match form.identity(&oauth.auth, current).await {
+        let identity = match form.identity(&oauth.auth, current, self.user_agent).await {
             Ok(identity) => identity,
             Err(AuthError::Unauthorized) => return Ok(self.login_error()),
             Err(error) => return Err(error.into()),
@@ -399,7 +404,7 @@ impl Flow<'_> {
         current: Option<AccountSummary>,
         form: Decision,
     ) -> Result<Response, Error> {
-        let identity = match form.identity(&oauth.auth, current).await {
+        let identity = match form.identity(&oauth.auth, current, self.user_agent).await {
             Ok(identity) => identity,
             Err(AuthError::Unauthorized) => return Ok(self.login_error()),
             Err(error) => return Err(error.into()),

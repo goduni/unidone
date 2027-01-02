@@ -20,7 +20,7 @@ mod session;
 use account::validate_token_name;
 pub(crate) use account::{
     AccountFlags, AccountKind, AccountRole, AccountSummary, ActorProfile, IssuedToken,
-    PasswordResetCandidate, PasswordResetPreview, PersonalToken, TokenActor,
+    PasswordResetCandidate, PasswordResetPreview, PersonalToken, ProfileUpdate, TokenActor,
 };
 use bots::validate_bot_name;
 pub(crate) use bots::{
@@ -34,11 +34,17 @@ pub(crate) use invites::{
     ValidatedInvite, ValidatedInviteScope,
 };
 pub(crate) use ports::{Accounts, InsertAccount, Passwords};
-pub(crate) use session::{AuthenticatedSession, SessionRefresh, SessionTtl};
+pub(crate) use session::{
+    ActiveSession, AuthenticatedSession, SessionRefresh, SessionRevocation, SessionTtl,
+    normalize_user_agent,
+};
 
 use crate::{
     User, UserProfile,
-    application::mailer::{Mailer, build_password_reset_email, normalize_email_address},
+    application::{
+        field::Field,
+        mailer::{Mailer, build_password_reset_email, normalize_email_address},
+    },
     domain::locale::Locale,
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -280,18 +286,16 @@ impl Auth {
     pub(crate) async fn update_profile(
         &self,
         user: Uuid,
-        name: Option<&str>,
-        locale: Option<Locale>,
+        update: ProfileUpdate<'_>,
     ) -> Result<AccountSummary, AuthError> {
-        let trimmed = match name {
-            Some(raw) => {
-                let cleaned = raw.trim();
-                UserProfile::validate_name(cleaned)?;
-                Some(cleaned)
-            }
-            None => None,
+        let name = validate_profile_name(update.name)?;
+        let email = validate_profile_email(update.email)?;
+        let validated = ProfileUpdate {
+            name,
+            locale: update.locale,
+            email,
         };
-        self.accounts.update_profile(user, trimmed, locale).await
+        self.accounts.update_profile(user, validated).await
     }
 
     pub(crate) async fn change_password(
@@ -401,6 +405,7 @@ impl Auth {
         &self,
         login: &str,
         password: String,
+        user_agent: Option<&str>,
     ) -> Result<(AccountSummary, String), AuthError> {
         let canonical =
             UserProfile::canonical_login(login).map_err(|_invalid| AuthError::Unauthorized)?;
@@ -412,7 +417,10 @@ impl Auth {
         let user = candidate
             .filter(|account| valid && account.is_active())
             .ok_or(AuthError::Unauthorized)?;
-        self.accounts.start_session(&user, self.session_ttl).await
+        let agent = normalize_user_agent(user_agent);
+        self.accounts
+            .start_session(&user, self.session_ttl, agent.as_deref())
+            .await
     }
 
     pub(crate) async fn logout(&self, token: &str, endpoints: &[String]) -> Result<(), AuthError> {
@@ -424,6 +432,60 @@ impl Auth {
             .by_session(token, self.session_ttl)
             .await?
             .ok_or(AuthError::Unauthorized)
+    }
+
+    pub(crate) async fn list_sessions(
+        &self,
+        user: Uuid,
+        current_token: &str,
+    ) -> Result<Vec<ActiveSession>, AuthError> {
+        self.accounts.list_sessions(user, current_token).await
+    }
+
+    pub(crate) async fn revoke_other_sessions(
+        &self,
+        user: Uuid,
+        current_token: &str,
+    ) -> Result<(), AuthError> {
+        self.accounts
+            .revoke_other_sessions(user, current_token)
+            .await
+    }
+
+    pub(crate) async fn revoke_session(
+        &self,
+        user: Uuid,
+        session_id: Uuid,
+        current_token: &str,
+    ) -> Result<SessionRevocation, AuthError> {
+        self.accounts
+            .revoke_session(user, session_id, current_token)
+            .await
+    }
+}
+
+type ValidatedName<'text> = Option<&'text str>;
+type EmailPatch = Field<Option<String>>;
+
+fn validate_profile_name(name: Option<&str>) -> Result<ValidatedName<'_>, AuthError> {
+    match name {
+        Some(raw) => {
+            let cleaned = raw.trim();
+            UserProfile::validate_name(cleaned)?;
+            Ok(Some(cleaned))
+        }
+        None => Ok(None),
+    }
+}
+
+fn validate_profile_email(email: EmailPatch) -> Result<EmailPatch, AuthError> {
+    match email {
+        Field::Keep => Ok(Field::Keep),
+        Field::Set(None) => Ok(Field::Set(None)),
+        Field::Set(Some(raw)) if raw.trim().is_empty() => Ok(Field::Set(None)),
+        Field::Set(Some(raw)) => normalize_email_address(&raw)
+            .map(|normalized| Field::Set(Some(normalized)))
+            .map_err(|_invalid| AuthError::InvalidEmail),
     }
 }
 

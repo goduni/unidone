@@ -1,5 +1,7 @@
 use super::AccountSummary;
 use std::{env, io};
+use time::OffsetDateTime;
+use uuid::Uuid;
 
 /// Configured lifetime for browser web sessions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,9 +83,42 @@ pub(crate) struct AuthenticatedSession {
     pub refresh: SessionRefresh,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct ActiveSession {
+    pub id: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_seen_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    pub user_agent: Option<String>,
+    pub is_current: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SessionRevocation {
+    OtherOrMissing,
+    Current,
+}
+
+const MAX_USER_AGENT_CHARS: usize = 200;
+
+/// Sanitizes an HTTP `User-Agent` header into a compact printable label up to 200 characters.
+pub(crate) fn normalize_user_agent(raw: Option<&str>) -> Option<String> {
+    let collapsed = raw?
+        .split(|ch: char| ch.is_control() || ch.is_whitespace())
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let truncated: String = collapsed.chars().take(MAX_USER_AGENT_CHARS).collect();
+    let trimmed = truncated.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::SessionTtl;
+    use super::{SessionTtl, normalize_user_agent};
     use std::io::ErrorKind;
 
     #[test]
@@ -132,5 +167,18 @@ mod tests {
             SessionTtl::default(),
             "missing env var falls back to 30 days"
         );
+    }
+
+    #[test]
+    fn normalizes_and_truncates_user_agent() {
+        assert_eq!(normalize_user_agent(None), None);
+        assert_eq!(normalize_user_agent(Some("   \r\n\t  ")), None);
+        assert_eq!(
+            normalize_user_agent(Some("  Mozilla/5.0\t(X11;\nLinux)\x07  Chrome/130 ")),
+            Some(String::from("Mozilla/5.0 (X11; Linux) Chrome/130"))
+        );
+        let long = "a".repeat(250);
+        let normalized = normalize_user_agent(Some(&long)).expect("non-empty agent");
+        assert_eq!(normalized.chars().count(), 200);
     }
 }

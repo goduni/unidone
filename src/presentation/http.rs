@@ -66,6 +66,11 @@ fn auth_routes(limiter: AuthRateLimiter) -> Router<Auth> {
     throttled_auth_routes(limiter)
         .route("/api/auth/registration", get(auth::registration_status))
         .route("/api/auth/session", get(auth::session).delete(auth::logout))
+        .route(
+            "/api/auth/sessions",
+            get(auth::list_sessions).delete(auth::revoke_other_sessions),
+        )
+        .route("/api/auth/sessions/{id}", delete(auth::revoke_session))
         .route("/api/auth/profile", patch(auth::update_profile))
         .route(
             "/api/auth/tokens",

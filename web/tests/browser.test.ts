@@ -87,6 +87,11 @@ for (const [scenario, name, expected] of [
     "ok",
   ],
   [
+    "profile-email-sessions",
+    "profile email editing handles validation, conflicts and clearing alongside active session revocation",
+    "ok",
+  ],
+  [
     "project-switch",
     "a late response never replaces the selected project in the mounted reader",
     "current",

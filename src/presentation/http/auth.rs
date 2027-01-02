@@ -1,26 +1,34 @@
 use super::{
     rate_limit::{AuthRateLimiter, ClientIp},
-    session::{CurrentAccount, clear_cookie, locale_from_headers, session_cookie, set_cookie},
+    session::{
+        CurrentAccount, clear_cookie, locale_from_headers, session_cookie, set_cookie,
+        user_agent_from_headers,
+    },
 };
 use crate::presentation::http::extract::{Input, Path};
 use crate::presentation::problem::Problem;
 use crate::{
     UserProfile,
-    application::auth::{
-        AcceptedInvite, AccountSummary, Auth, AuthError, BotTokenMode, CreateInvite,
-        CreateServiceAccount, InvitePreview, InviteProjectDraft, IssueBotToken, IssuedInvite,
-        IssuedServiceAccount, LoginAvailability, PasswordChange, PasswordResetPreview,
-        PersonalToken, RegisterAccount, RegistrationInvite, RegistrationStatus, ServiceAccount,
+    application::{
+        auth::{
+            AcceptedInvite, AccountSummary, ActiveSession, Auth, AuthError, BotTokenMode,
+            CreateInvite, CreateServiceAccount, InvitePreview, InviteProjectDraft, IssueBotToken,
+            IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordChange,
+            PasswordResetPreview, PersonalToken, ProfileUpdate, RegisterAccount,
+            RegistrationInvite, RegistrationStatus, ServiceAccount, SessionRevocation,
+        },
+        field::{Field, specified},
     },
     domain::locale::Locale,
 };
 use axum::{
     Extension, Json,
-    extract::{Query, State},
-    http::{HeaderMap, StatusCode, header},
+    extract::{FromRequestParts, Query, State},
+    http::{HeaderMap, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
+use std::{convert::Infallible, future::ready};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -119,6 +127,7 @@ pub(super) struct Account {
     name: String,
     login: String,
     avatar_url: Option<String>,
+    email: Option<String>,
     locale: Locale,
     is_admin: bool,
 }
@@ -130,6 +139,7 @@ impl From<AccountSummary> for Account {
             name: account.name,
             login: account.login,
             avatar_url: account.avatar_url,
+            email: account.email,
             locale: account.locale,
             is_admin: account.is_admin,
         }
@@ -215,17 +225,39 @@ fn parse_locale_field(raw: &str) -> Result<Locale, Problem> {
     })
 }
 
+pub(super) struct ClientMeta {
+    ip: Option<String>,
+    user_agent: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientMeta {
+    type Rejection = Infallible;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        _state: &S,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        let ip = parts
+            .extensions
+            .get::<ClientIp>()
+            .and_then(|ext| ext.0.clone());
+        let user_agent = user_agent_from_headers(&parts.headers).map(str::to_owned);
+        ready(Ok(Self { ip, user_agent }))
+    }
+}
+
 pub(super) async fn login(
     State(auth): State<Auth>,
     Extension(limiter): Extension<AuthRateLimiter>,
-    client: Option<Extension<ClientIp>>,
+    meta: ClientMeta,
     Input(input): Input<Credentials>,
 ) -> Result<Response, AuthError> {
-    let ip = client.as_ref().and_then(|ext| ext.0.0.as_deref());
-    if let Some(limited) = limiter.check_login(ip, &input.login) {
+    if let Some(limited) = limiter.check_login(meta.ip.as_deref(), &input.login) {
         return Ok(limited);
     }
-    let (user, token) = auth.login(&input.login, input.password).await?;
+    let (user, token) = auth
+        .login(&input.login, input.password, meta.user_agent.as_deref())
+        .await?;
     let cookie = set_cookie(&token, auth.session_ttl());
     Ok(([(header::SET_COOKIE, cookie)], Json(Account::from(user))).into_response())
 }
@@ -265,6 +297,8 @@ pub(super) struct NameInput {
 pub(super) struct ProfilePatch {
     name: Option<String>,
     locale: Option<String>,
+    #[serde(default, deserialize_with = "specified")]
+    email: Field<Option<String>>,
 }
 
 pub(super) async fn update_profile(
@@ -277,17 +311,60 @@ pub(super) async fn update_profile(
         .as_deref()
         .map(parse_locale_field)
         .transpose()?;
-    if input.name.is_none() && locale.is_none() {
-        return Err(Problem::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_profile",
-            "Provide a name or locale to update.",
-        ));
+    if input.name.is_none() && locale.is_none() && matches!(input.email, Field::Keep) {
+        return Err(empty_profile_patch());
     }
-    let updated = auth
-        .update_profile(user.id, input.name.as_deref(), locale)
-        .await?;
-    Ok(Json(updated.into()))
+    let update = ProfileUpdate {
+        name: input.name.as_deref(),
+        locale,
+        email: input.email,
+    };
+    Ok(Json(auth.update_profile(user.id, update).await?.into()))
+}
+
+fn empty_profile_patch() -> Problem {
+    Problem::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid_profile",
+        "Provide a name, email, or locale to update.",
+    )
+}
+
+pub(super) async fn list_sessions(
+    State(auth): State<Auth>,
+    CurrentAccount(user): CurrentAccount,
+    headers: HeaderMap,
+) -> Result<Json<Vec<ActiveSession>>, Problem> {
+    let token = session_cookie(&headers).ok_or_else(Problem::session_required)?;
+    Ok(Json(auth.list_sessions(user.id, token).await?))
+}
+
+pub(super) async fn revoke_other_sessions(
+    State(auth): State<Auth>,
+    CurrentAccount(user): CurrentAccount,
+    headers: HeaderMap,
+) -> Result<StatusCode, Problem> {
+    let token = session_cookie(&headers).ok_or_else(Problem::session_required)?;
+    auth.revoke_other_sessions(user.id, token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn revoke_session(
+    State(auth): State<Auth>,
+    CurrentAccount(user): CurrentAccount,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Response, Problem> {
+    let token = session_cookie(&headers).ok_or_else(Problem::session_required)?;
+    let outcome = auth.revoke_session(user.id, id, token).await?;
+    if outcome == SessionRevocation::Current {
+        return Ok((
+            StatusCode::NO_CONTENT,
+            [(header::SET_COOKIE, clear_cookie())],
+        )
+            .into_response());
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 pub(super) async fn change_password(
