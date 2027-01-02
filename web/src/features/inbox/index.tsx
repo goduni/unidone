@@ -22,6 +22,7 @@ import { useLiveEvents } from "../../shared/events";
 import { ReminderPanel } from "./reminders";
 export { ReminderPanel, TaskNotifications } from "./reminders";
 export { TeamPreferences, SubscriptionControls } from "./preferences";
+import { MyTasksSection } from "./my-tasks";
 import {
   deadlineTasks,
   inboxPage,
@@ -488,6 +489,7 @@ export function Home({
               </output>
               {[
                 t("Сроки", "Deadlines"),
+                t("Мои задачи", "My tasks"),
                 t("Требуют внимания", "Needs attention"),
               ].map((label) => (
                 <section key={label} className="loading-feed">
@@ -506,6 +508,7 @@ export function Home({
                 scope={scope}
                 onScopeChange={changeScope}
               />
+              <MyTasksSection now={now} />
               <Result data={data}>
                 {(p) => {
                   const deleted = deletedIds(p.notifications);

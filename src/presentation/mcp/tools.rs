@@ -131,7 +131,7 @@ impl Tracker {
 
     #[tool(
         meta = protection(),
-        description = "Search tasks across all visible projects in a space by title, description or task key (for example WEB-42).",
+        description = "Search tasks across all visible projects in a space by title, description or task key (for example WEB-42), with optional filters for assignee_id, priority, is_complete and sort order.",
         annotations(read_only_hint = true)
     )]
     async fn search_space_tasks(
@@ -145,6 +145,10 @@ impl Tracker {
         let search = HitSearch {
             project,
             query: input.query.unwrap_or_default().trim().to_owned(),
+            assignee_id: input.assignee_id,
+            priority: input.priority,
+            is_complete: input.is_complete,
+            sort: input.sort,
             offset: input.offset.unwrap_or_default(),
             limit: input.limit.unwrap_or(20).clamp(1, 50),
         };

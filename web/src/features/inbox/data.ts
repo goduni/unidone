@@ -8,6 +8,7 @@ import {
   nullable,
   timestamp,
 } from "../../shared/decode";
+import { priority, type TaskPriority } from "../../shared/labels";
 const optionalString = (v: unknown) =>
   v === undefined || v === null ? null : str(v);
 const optionalBool = (v: unknown) => (v === undefined ? false : bool(v));
@@ -106,3 +107,48 @@ export const deadlineTasks = (
     "/api/task-deadlines?" + new URLSearchParams({ scope }),
     signal ? { signal } : {},
   ).then(deadlinePage);
+
+export const myTask = object({
+  id: str,
+  reference: str,
+  title: str,
+  space_id: str,
+  project_id: str,
+  project_name: str,
+  board_id: str,
+  status_name: str,
+  is_complete: bool,
+  priority,
+  due_at: nullable(timestamp),
+  assignee_id: nullable(str),
+});
+export type MyTask = ReturnType<typeof myTask>;
+export type MyTaskSort = "priority" | "due_at" | "updated_at";
+export type MyTaskList = {
+  tasks: MyTask[];
+  has_more: boolean;
+};
+export type MyTasksQuery = {
+  project?: string;
+  priority?: TaskPriority | "";
+  sort: MyTaskSort;
+  offset?: number;
+  limit?: number;
+};
+const myTaskPage = object({
+  tasks: list(myTask),
+  has_more: optionalBool,
+});
+export const myTasks = (
+  filter: MyTasksQuery,
+  signal?: AbortSignal,
+): Promise<MyTaskList> => {
+  const query = new URLSearchParams({ sort: filter.sort });
+  if (filter.project) query.set("project", filter.project);
+  if (filter.priority) query.set("priority", filter.priority);
+  if (filter.offset) query.set("offset", String(filter.offset));
+  if (filter.limit) query.set("limit", String(filter.limit));
+  return api("/api/my-tasks?" + query, signal ? { signal } : {}).then(
+    myTaskPage,
+  );
+};

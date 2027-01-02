@@ -3,8 +3,8 @@ mod key;
 mod listing;
 pub(crate) use activity::{ActivityEvent, ActivityPage, ActivityPageRequest, TaskActivity};
 pub(crate) use listing::{
-    BoardTask, DeadlineScope, DeadlineTask, DeadlineTaskList, HitSearch, SearchHit,
-    TaskReferenceHit,
+    BoardTask, DeadlineScope, DeadlineTask, DeadlineTaskList, HitSearch, MyTaskList, MyTasksFilter,
+    SearchHit, TaskReferenceHit, TaskSort,
 };
 mod model;
 mod store;

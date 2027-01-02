@@ -2,12 +2,14 @@ use crate::presentation::http::extract::{Input, Path, Query};
 mod input;
 mod response;
 use super::{deletion::DeleteOptions, rate_limit, session::CurrentAccount};
+use crate::TaskPriority;
 use crate::application::{
     auth::Auth,
     projects::ProjectFailure,
     tasks::{
         ActivityPage, ActivityPageRequest, BoardTask, BulkEditOutcome, DeadlineScope,
-        DeadlineTaskList, HitSearch, SearchHit, SharedTasks, TaskKey, TaskReferenceHit,
+        DeadlineTaskList, HitSearch, MyTaskList, MyTasksFilter, SearchHit, SharedTasks, TaskKey,
+        TaskReferenceHit, TaskSort,
     },
 };
 use crate::presentation::task_changes::TaskChanges;
@@ -52,6 +54,7 @@ fn listing_routes(store: SharedTasks) -> Router<Auth> {
     ));
     Router::new()
         .route("/api/task-deadlines", get(deadlines))
+        .route("/api/my-tasks", get(my_tasks))
         .route("/api/spaces/{space}/task-search", search)
         .route("/api/spaces/{space}/task-reference", get(by_reference))
         .route(
@@ -94,6 +97,11 @@ struct SearchQuery {
     #[serde(rename = "q")]
     query: String,
     project: Option<Uuid>,
+    assignee_id: Option<Uuid>,
+    mine: bool,
+    priority: Option<TaskPriority>,
+    is_complete: Option<bool>,
+    sort: TaskSort,
     offset: u32,
     limit: Option<u16>,
 }
@@ -103,19 +111,18 @@ async fn hits(
     Path(space): Path<Uuid>,
     Query(search): Query<SearchQuery>,
 ) -> Result<Json<Vec<SearchHit>>, ProjectFailure> {
-    Ok(Json(
-        store
-            .search_hits(
-                actor.access(space),
-                HitSearch {
-                    project: search.project,
-                    query: search.query.trim().to_owned(),
-                    offset: search.offset,
-                    limit: search.limit.unwrap_or(51).clamp(1, 100),
-                },
-            )
-            .await?,
-    ))
+    let assignee_id = search.mine.then_some(actor.0.id).or(search.assignee_id);
+    let filter = HitSearch {
+        project: search.project,
+        query: search.query.trim().to_owned(),
+        assignee_id,
+        priority: search.priority,
+        is_complete: search.is_complete,
+        sort: search.sort,
+        offset: search.offset,
+        limit: search.limit.unwrap_or(51).clamp(1, 100),
+    };
+    Ok(Json(store.search_hits(actor.access(space), filter).await?))
 }
 async fn list(
     Extension(store): Extension<SharedTasks>,
@@ -224,6 +231,33 @@ async fn deadlines(
     Query(query): Query<DeadlineQuery>,
 ) -> Result<Json<DeadlineTaskList>, ProjectFailure> {
     Ok(Json(store.deadlines(actor.id, query.scope).await?))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct MyTasksQuery {
+    project: Option<Uuid>,
+    priority: Option<TaskPriority>,
+    is_complete: Option<bool>,
+    sort: Option<TaskSort>,
+    offset: u32,
+    limit: Option<u16>,
+}
+
+async fn my_tasks(
+    Extension(store): Extension<SharedTasks>,
+    CurrentAccount(actor): CurrentAccount,
+    Query(query): Query<MyTasksQuery>,
+) -> Result<Json<MyTaskList>, ProjectFailure> {
+    let filter = MyTasksFilter {
+        project: query.project,
+        priority: query.priority,
+        is_complete: Some(query.is_complete.unwrap_or(false)),
+        sort: query.sort.unwrap_or(TaskSort::Priority),
+        offset: query.offset,
+        limit: query.limit.unwrap_or(50).clamp(1, 200),
+    };
+    Ok(Json(store.my_tasks(actor.id, filter).await?))
 }
 
 async fn activity(
