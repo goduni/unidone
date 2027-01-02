@@ -7,8 +7,9 @@ use crate::{
     application::{
         auth::Auth,
         channels::{
-            ChannelError, ChannelKind, ChannelProviderStatus, ChannelView, IssuedLinkToken,
-            LinkTargetKind, TestDeliveryResult, UpdateChannel,
+            ChannelError, ChannelKind, ChannelProviderStatus, ChannelView, ChannelWithSecret,
+            CreateChannel, DirectChannelTarget, IssuedLinkToken, LinkTargetKind,
+            TestDeliveryResult, UpdateChannel,
         },
     },
     infrastructure::channels::{CreateLinkRequest, NotificationChannels},
@@ -27,6 +28,21 @@ pub(crate) fn routes(channels: Arc<NotificationChannels>) -> Router<Auth> {
     Router::new()
         .route("/api/channels/providers", get(providers))
         .route("/api/channels", get(list))
+        .merge(throttled_create_routes())
+        .merge(throttled_test_route())
+        .route("/api/channels/{id}", patch(update).delete(remove))
+        .layer(Extension(channels))
+}
+
+fn throttled_create_routes() -> Router<Auth> {
+    Router::new()
+        .route(
+            "/api/channels",
+            post(create).route_layer(middleware::from_fn_with_state(
+                ("channel_create", 15_usize),
+                rate_limit::route_middleware,
+            )),
+        )
         .route(
             "/api/channels/link",
             post(create_link).route_layer(middleware::from_fn_with_state(
@@ -34,15 +50,16 @@ pub(crate) fn routes(channels: Arc<NotificationChannels>) -> Router<Auth> {
                 rate_limit::route_middleware,
             )),
         )
-        .route("/api/channels/{id}", patch(update).delete(remove))
-        .route(
-            "/api/channels/{id}/test",
-            post(test).route_layer(middleware::from_fn_with_state(
-                ("channel_test", 10_usize),
-                rate_limit::route_middleware,
-            )),
-        )
-        .layer(Extension(channels))
+}
+
+fn throttled_test_route() -> Router<Auth> {
+    Router::new().route(
+        "/api/channels/{id}/test",
+        post(test).route_layer(middleware::from_fn_with_state(
+            ("channel_test", 10_usize),
+            rate_limit::route_middleware,
+        )),
+    )
 }
 
 #[derive(Deserialize)]
@@ -51,6 +68,56 @@ struct ListQuery {
     space: Option<Uuid>,
     #[serde(rename = "project_id")]
     project: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateChannelInput {
+    kind: String,
+    label: String,
+    url: Option<String>,
+    #[serde(default)]
+    events: Vec<String>,
+    timeout_secs: Option<u64>,
+    space_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+}
+
+impl CreateChannelInput {
+    fn parse(self) -> Result<CreateChannel, ChannelError> {
+        let kind = ChannelKind::parse(&self.kind).ok_or(ChannelError::InvalidInput(
+            "kind",
+            "Unsupported notification channel provider.",
+        ))?;
+        let target = parse_direct_target(kind, self.url, self.timeout_secs)?;
+        Ok(CreateChannel {
+            space_id: self.space_id,
+            project_id: self.project_id,
+            label: self.label,
+            events: self.events,
+            target,
+        })
+    }
+}
+
+fn parse_direct_target(
+    kind: ChannelKind,
+    url: Option<String>,
+    timeout_secs: Option<u64>,
+) -> Result<DirectChannelTarget, ChannelError> {
+    match kind {
+        ChannelKind::Webhook => Ok(DirectChannelTarget::Webhook {
+            url: url.ok_or(ChannelError::InvalidInput(
+                "url",
+                "Webhook URL is required.",
+            ))?,
+            timeout_secs,
+        }),
+        ChannelKind::Telegram => Err(ChannelError::InvalidInput(
+            "kind",
+            "Telegram channels must be connected via /api/channels/link.",
+        )),
+    }
 }
 
 #[derive(Deserialize)]
@@ -88,6 +155,9 @@ struct UpdateChannelInput {
     label: Option<String>,
     enabled: Option<bool>,
     events: Option<Vec<String>>,
+    url: Option<String>,
+    timeout_secs: Option<u64>,
+    rotate_secret: Option<bool>,
 }
 
 async fn providers(
@@ -107,6 +177,15 @@ async fn list(
     ))
 }
 
+async fn create(
+    Extension(channels): Extension<Arc<NotificationChannels>>,
+    CurrentAccount(user): CurrentAccount,
+    Input(input): Input<CreateChannelInput>,
+) -> Result<(StatusCode, Json<ChannelWithSecret>), ChannelError> {
+    let created = channels.create(user.id, input.parse()?).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
 async fn create_link(
     Extension(channels): Extension<Arc<NotificationChannels>>,
     CurrentAccount(user): CurrentAccount,
@@ -121,11 +200,14 @@ async fn update(
     CurrentAccount(user): CurrentAccount,
     Path(id): Path<Uuid>,
     Input(input): Input<UpdateChannelInput>,
-) -> Result<Json<ChannelView>, ChannelError> {
+) -> Result<Json<ChannelWithSecret>, ChannelError> {
     let patch_body = UpdateChannel {
         label: input.label,
         enabled: input.enabled,
         events: input.events,
+        url: input.url,
+        timeout_secs: input.timeout_secs,
+        rotate_secret: input.rotate_secret,
     };
     Ok(Json(channels.update(user.id, id, patch_body).await?))
 }

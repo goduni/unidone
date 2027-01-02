@@ -187,6 +187,10 @@ async fn assert_channel_access(owner: &Client, space_id: Uuid) {
     let outsider = Client::signed_in().await;
     let providers = owner.read("/api/channels/providers").await;
     assert_eq!(providers[0]["kind"], "telegram");
+    assert_eq!(providers[0]["setup_mode"], "link");
+    assert_eq!(providers[1]["kind"], "webhook");
+    assert_eq!(providers[1]["setup_mode"], "direct");
+    assert_eq!(providers[1]["configured"], true);
     let url = format!("/api/channels?space_id={space_id}");
     assert_eq!(outsider.get(&url).await.status(), 403);
 }
@@ -258,4 +262,136 @@ async fn create_sample_task(owner: &Client, project_path: &str) {
         .request("POST", &format!("{project_path}/tasks"), payload)
         .await;
     assert_eq!(created.status(), 201);
+}
+
+const BAD_WEBHOOK_URLS: [&str; 6] = [
+    "http://hooks.example.com/unidone",
+    "https://127.0.0.1/hook",
+    "https://169.254.169.254/latest/meta-data",
+    "https://10.0.0.1/hook",
+    "https://[::1]/hook",
+    "https://localhost/hook",
+];
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn webhook_channels_crud_secret_rotation_ssrf_and_permissions() {
+    let owner = Client::signed_in().await;
+    let outsider = Client::signed_in().await;
+    let space = owner.create().await;
+    let space_id = extract_id(&space);
+    let project_path = project(&owner, &space, "WHK").await;
+    let project_id = extract_id(&project_path);
+
+    assert_webhook_ssrf_rejected(&owner, space_id).await;
+    let (first_id, initial_secret) = create_two_webhooks(&owner, space_id, project_id).await;
+    assert_webhook_secret_masked_in_list(&owner, space_id, project_id, &initial_secret).await;
+    assert_webhook_permissions(&outsider, space_id, &first_id).await;
+    assert_webhook_edit_and_rotate(&owner, &first_id, &initial_secret).await;
+    let first_uuid = Uuid::parse_str(&first_id).expect("uuid");
+    assert_channel_outbox(&owner, &project_path, first_uuid).await;
+    assert_eq!(
+        owner.delete(&format!("/api/channels/{first_id}")).await,
+        204
+    );
+}
+
+async fn create_two_webhooks(owner: &Client, space_id: Uuid, project_id: Uuid) -> (String, String) {
+    let first = create_webhook(owner, "Primary Hook", Some(space_id), Some(project_id)).await;
+    let second = create_webhook(owner, "Secondary Hook", Some(space_id), Some(project_id)).await;
+    let first_id = first["id"].as_str().expect("first id").to_owned();
+    let secret = first["signing_secret"]
+        .as_str()
+        .expect("initial secret")
+        .to_owned();
+    assert!(secret.starts_with("whsec_"), "prefixed signing secret");
+    assert_ne!(first_id, second["id"].as_str().expect("second id"));
+    (first_id, secret)
+}
+
+async fn assert_webhook_ssrf_rejected(owner: &Client, space_id: Uuid) {
+    for bad_url in BAD_WEBHOOK_URLS {
+        let body = json!({
+            "kind": "webhook", "label": "Bad Hook", "url": bad_url, "space_id": space_id,
+        });
+        let status = owner.request("POST", "/api/channels", body).await.status();
+        assert_eq!(status, 422, "expected 422 for {bad_url}");
+    }
+    let link_body = json!({"kind": "webhook", "target_kind": "group", "space_id": space_id});
+    let status = owner
+        .request("POST", "/api/channels/link", link_body)
+        .await
+        .status();
+    assert_eq!(status, 422);
+}
+
+async fn create_webhook(
+    owner: &Client,
+    label: &str,
+    space_id: Option<Uuid>,
+    project_id: Option<Uuid>,
+) -> serde_json::Value {
+    let body = json!({
+        "kind": "webhook",
+        "label": label,
+        "url": "https://hooks.example.com/unidone",
+        "events": ["tasks", "comments"],
+        "space_id": space_id,
+        "project_id": project_id,
+    });
+    json_response(owner.request("POST", "/api/channels", body).await, 201).await
+}
+
+async fn assert_webhook_secret_masked_in_list(
+    owner: &Client,
+    space_id: Uuid,
+    project_id: Uuid,
+    raw_secret: &str,
+) {
+    let url = format!("/api/channels?space_id={space_id}&project_id={project_id}");
+    let listed = owner.read(&url).await;
+    assert!(
+        !listed.to_string().contains(raw_secret),
+        "raw secret must not appear in GET"
+    );
+    assert_eq!(listed.as_array().expect("channels").len(), 2);
+    assert_eq!(listed[0]["metadata"]["provider"], "webhook");
+    let hint = listed[0]["metadata"]["secret_hint"].as_str().expect("hint");
+    assert!(hint.starts_with("whsec_…"), "masked secret hint");
+}
+
+async fn assert_webhook_permissions(outsider: &Client, space_id: Uuid, channel_id: &str) {
+    let body = json!({
+        "kind": "webhook", "label": "Unauthorized",
+        "url": "https://hooks.example.com/unidone", "space_id": space_id,
+    });
+    let post_status = outsider
+        .request("POST", "/api/channels", body)
+        .await
+        .status();
+    assert_eq!(post_status, 403);
+    let path = format!("/api/channels/{channel_id}");
+    let patch_status = outsider
+        .request("PATCH", &path, json!({"label": "Hijack"}))
+        .await
+        .status();
+    assert_eq!(patch_status, 403);
+    assert_eq!(outsider.delete(&path).await, 403);
+}
+
+async fn assert_webhook_edit_and_rotate(owner: &Client, channel_id: &str, initial_secret: &str) {
+    let patch = json!({
+        "label": "Updated Hook",
+        "url": "https://hooks.example.com/v2",
+        "rotate_secret": true,
+    });
+    let resp = owner
+        .request("PATCH", &format!("/api/channels/{channel_id}"), patch)
+        .await;
+    let updated = json_response(resp, 200).await;
+    assert_eq!(updated["label"], "Updated Hook");
+    assert_eq!(updated["metadata"]["url"], "https://hooks.example.com/v2");
+    let rotated = updated["signing_secret"].as_str().expect("rotated secret");
+    assert!(rotated.starts_with("whsec_"), "rotated secret prefix");
+    assert_ne!(rotated, initial_secret);
 }

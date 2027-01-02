@@ -3,7 +3,7 @@ pub(super) mod poller;
 use crate::{
     application::channels::{
         ChannelConfig, ChannelKind, ChannelMessage, ChannelProviderStatus, ChannelSender,
-        DeliveryOutcome,
+        DeliveryOutcome, MessageLinkKind, ProviderDetails, ProviderSetupMode, build_message_link,
     },
     domain::locale::Locale,
     infrastructure::postgres::inbox_dispatch::summary,
@@ -241,8 +241,11 @@ impl ChannelSender for TelegramProvider {
         ChannelProviderStatus {
             kind: ChannelKind::Telegram,
             configured: self.is_configured(),
-            bot_username: identity.as_ref().map(|bot| bot.username.clone()),
-            bot_name: identity.map(|bot| bot.name),
+            setup_mode: ProviderSetupMode::Link,
+            details: ProviderDetails::Telegram {
+                bot_username: identity.as_ref().map(|bot| bot.username.clone()),
+                bot_name: identity.map(|bot| bot.name),
+            },
         }
     }
 
@@ -262,6 +265,9 @@ impl ChannelSender for TelegramProvider {
                 };
                 self.send_html(&outbound).await
             }
+            ChannelConfig::Webhook { .. } => DeliveryOutcome::PermanentFailure(String::from(
+                "Channel config does not match Telegram provider.",
+            )),
         }
     }
 }
@@ -384,64 +390,21 @@ fn detail_str<'json>(details: &'json Value, key: &str) -> Option<&'json str> {
 
 type DeepLink = (String, &'static str);
 
-#[derive(Clone, Copy)]
-enum DeepLinkKind {
-    Comment,
-    Task,
-    Project,
-    Space,
-}
-
 fn build_deep_link(message: &ChannelMessage) -> Option<DeepLink> {
-    let base = message.public_base_url.as_deref()?.trim_end_matches('/');
-    let space_id = message.space_id?;
-    let locale = message.locale;
-    if let Some(project_id) = message.project_id {
-        let project_url = format!("{base}/spaces/{space_id}/projects/{project_id}");
-        if let Some(task_id) = detail_str(&message.details, "task_id") {
-            return Some(task_deep_link(
-                &project_url,
-                task_id,
-                detail_str(&message.details, "comment_id"),
-                locale,
-            ));
-        }
-        return Some((project_url, link_label(DeepLinkKind::Project, locale)));
-    }
-    Some((
-        format!("{base}/spaces/{space_id}"),
-        link_label(DeepLinkKind::Space, locale),
-    ))
+    let (url, kind) = build_message_link(message)?;
+    Some((url, link_label(kind, message.locale)))
 }
 
-fn task_deep_link(
-    project_url: &str,
-    task_id: &str,
-    comment_id: Option<&str>,
-    locale: Locale,
-) -> DeepLink {
-    let url = format!("{project_url}/tasks/{task_id}");
-    comment_id.map_or_else(
-        || (url.clone(), link_label(DeepLinkKind::Task, locale)),
-        |comment| {
-            (
-                format!("{url}?comment={comment}"),
-                link_label(DeepLinkKind::Comment, locale),
-            )
-        },
-    )
-}
-
-const fn link_label(kind: DeepLinkKind, locale: Locale) -> &'static str {
+const fn link_label(kind: MessageLinkKind, locale: Locale) -> &'static str {
     match (locale, kind) {
-        (Locale::Ru, DeepLinkKind::Comment) => "Открыть комментарий",
-        (Locale::En, DeepLinkKind::Comment) => "Open comment",
-        (Locale::Ru, DeepLinkKind::Task) => "Открыть задачу",
-        (Locale::En, DeepLinkKind::Task) => "Open task",
-        (Locale::Ru, DeepLinkKind::Project) => "Открыть проект",
-        (Locale::En, DeepLinkKind::Project) => "Open project",
-        (Locale::Ru, DeepLinkKind::Space) => "Открыть пространство",
-        (Locale::En, DeepLinkKind::Space) => "Open space",
+        (Locale::Ru, MessageLinkKind::Comment) => "Открыть комментарий",
+        (Locale::En, MessageLinkKind::Comment) => "Open comment",
+        (Locale::Ru, MessageLinkKind::Task) => "Открыть задачу",
+        (Locale::En, MessageLinkKind::Task) => "Open task",
+        (Locale::Ru, MessageLinkKind::Project) => "Открыть проект",
+        (Locale::En, MessageLinkKind::Project) => "Open project",
+        (Locale::Ru, MessageLinkKind::Space) => "Открыть пространство",
+        (Locale::En, MessageLinkKind::Space) => "Open space",
     }
 }
 
@@ -472,6 +435,8 @@ mod tests {
             Locale::En => "New comment · DOS-4 Release",
         };
         ChannelMessage {
+            delivery_id: Uuid::nil(),
+            event_kind: String::from("comment_created"),
             summary: String::from(summary),
             details: json!({
                 "task_id": "11111111-1111-4111-8111-111111111111", "task_key": "DOS-4",
@@ -517,6 +482,8 @@ mod tests {
     #[test]
     fn formats_deadline_change_and_russian_role() {
         let html = format_html(&ChannelMessage {
+            delivery_id: Uuid::nil(),
+            event_kind: String::from("deadline_changed"),
             summary: String::from("Изменили срок · DOS-1 Релиз"),
             details: sample_deadline_details(),
             space_id: None,
@@ -532,6 +499,8 @@ mod tests {
     #[test]
     fn formats_deadline_change_and_english_role() {
         let html = format_html(&ChannelMessage {
+            delivery_id: Uuid::nil(),
+            event_kind: String::from("deadline_changed"),
             summary: String::from("Deadline changed · DOS-1 Release"),
             details: sample_deadline_details(),
             space_id: None,

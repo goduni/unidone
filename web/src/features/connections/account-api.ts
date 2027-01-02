@@ -280,17 +280,101 @@ export const issueBotToken = (
 
 // --- External Notification Channels (5.3) ---
 
-const channelKind = oneOf("telegram");
+const channelKind = oneOf("telegram", "webhook");
+const setupMode = oneOf("link", "direct");
 const linkTargetKind = oneOf("private", "group", "channel");
+
+export type ChannelKind = ReturnType<typeof channelKind>;
+export type ProviderSetupMode = ReturnType<typeof setupMode>;
+
+export type ProviderDetails =
+  | {
+      provider: "telegram";
+      bot_username: string | null;
+      bot_name: string | null;
+    }
+  | {
+      provider: "webhook";
+      allow_http: boolean;
+    };
+
+function decodeProviderDetails(value: unknown): ProviderDetails {
+  const base = object({ provider: str })(value);
+  if (base.provider === "telegram") {
+    const { bot_username, bot_name } = object({
+      bot_username: nullable(str),
+      bot_name: nullable(str),
+    })(value);
+    return { provider: "telegram", bot_username, bot_name };
+  }
+  if (base.provider === "webhook") {
+    const { allow_http } = object({ allow_http: bool })(value);
+    return { provider: "webhook", allow_http };
+  }
+  throw Error(
+    tr(
+      "Не удалось прочитать настройки провайдера.",
+      "Could not read provider settings.",
+    ),
+  );
+}
+
+export type ChannelMetadata =
+  | {
+      provider: "telegram";
+      chat_type: string;
+      chat_title: string | null;
+      chat_username: string | null;
+      message_thread_id: number | null;
+    }
+  | {
+      provider: "webhook";
+      url: string;
+      secret_hint: string;
+      timeout_secs: number;
+    };
+
+function decodeChannelMetadata(value: unknown): ChannelMetadata {
+  const base = object({ provider: str })(value);
+  if (base.provider === "telegram") {
+    const { chat_type, chat_title, chat_username, message_thread_id } = object({
+      chat_type: str,
+      chat_title: nullable(str),
+      chat_username: nullable(str),
+      message_thread_id: nullable(integer),
+    })(value);
+    return {
+      provider: "telegram",
+      chat_type,
+      chat_title,
+      chat_username,
+      message_thread_id,
+    };
+  }
+  if (base.provider === "webhook") {
+    const { url, secret_hint, timeout_secs } = object({
+      url: str,
+      secret_hint: str,
+      timeout_secs: count,
+    })(value);
+    return { provider: "webhook", url, secret_hint, timeout_secs };
+  }
+  throw Error(
+    tr(
+      "Не удалось прочитать метаданные канала.",
+      "Could not read channel metadata.",
+    ),
+  );
+}
 
 const channelProvider = object({
   kind: channelKind,
   configured: bool,
-  bot_username: nullable(str),
-  bot_name: nullable(str),
+  setup_mode: setupMode,
+  details: decodeProviderDetails,
 });
 
-const channelView = object({
+const channelFields = {
   id,
   kind: channelKind,
   space_id: nullable(id),
@@ -298,13 +382,16 @@ const channelView = object({
   label: str,
   enabled: bool,
   events: list(str),
-  chat_type: nullable(str),
-  chat_title: nullable(str),
-  chat_username: nullable(str),
-  message_thread_id: nullable(integer),
+  metadata: decodeChannelMetadata,
   last_error: nullable(str),
   last_delivered_at: nullable(timestamp),
   created_at: timestamp,
+};
+
+const channelView = object(channelFields);
+const channelWithSecret = object({
+  ...channelFields,
+  signing_secret: nullable(str),
 });
 
 const issuedLink = object({
@@ -325,6 +412,9 @@ const testDelivery = object({
 
 export type ChannelProviderStatus = ReturnType<typeof channelProvider>;
 export type NotificationChannel = ReturnType<typeof channelView>;
+export type NotificationChannelWithSecret = ReturnType<
+  typeof channelWithSecret
+>;
 export type IssuedChannelLink = ReturnType<typeof issuedLink>;
 export type LinkTargetKind = ReturnType<typeof linkTargetKind>;
 export type TestChannelResult = ReturnType<typeof testDelivery>;
@@ -350,6 +440,27 @@ export const listChannels = (
   }).then(list(channelView));
 };
 
+export const createChannel = (
+  account: string,
+  draft: {
+    kind: "webhook";
+    label: string;
+    url: string;
+    events?: string[];
+    timeout_secs?: number;
+    space_id?: string | null;
+    project_id?: string | null;
+  },
+) =>
+  api("/api/channels", {
+    method: "POST",
+    headers: {
+      "X-Unidone-Account": account,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(draft),
+  }).then(channelWithSecret);
+
 export const createChannelLink = (
   account: string,
   draft: {
@@ -371,7 +482,14 @@ export const createChannelLink = (
 export const updateChannel = (
   account: string,
   channelId: string,
-  patch: { label?: string; enabled?: boolean; events?: string[] },
+  patch: {
+    label?: string;
+    enabled?: boolean;
+    events?: string[];
+    url?: string;
+    timeout_secs?: number;
+    rotate_secret?: boolean;
+  },
 ) =>
   api("/api/channels/" + channelId, {
     method: "PATCH",
@@ -380,7 +498,7 @@ export const updateChannel = (
       "Content-Type": "application/json",
     },
     body: JSON.stringify(patch),
-  }).then(channelView);
+  }).then(channelWithSecret);
 
 export const deleteChannel = (account: string, channelId: string) =>
   api("/api/channels/" + channelId, {

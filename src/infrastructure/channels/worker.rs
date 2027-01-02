@@ -130,24 +130,29 @@ fn resolve_sender(kind: &str, registry: &ChannelRegistry) -> Option<super::regis
 
 fn build_message(job: &ClaimedDelivery, public_base_url: Option<&str>) -> ChannelMessage {
     let locale = Locale::from_db(&job.owner_locale);
+    ChannelMessage {
+        delivery_id: job.id,
+        event_kind: job.event_kind.clone(),
+        summary: localized_summary(job, locale),
+        details: job.details.clone(),
+        space_id: job.space_id,
+        project_id: job.project_id,
+        public_base_url: public_base_url.map(str::to_owned),
+        locale,
+    }
+}
+
+fn localized_summary(job: &ClaimedDelivery, locale: Locale) -> String {
     let recipient = if job.channel_space_id.is_none() {
         job.owner_user_id
     } else {
         Uuid::nil()
     };
     let localized = summary::format(recipient, &job.event_kind, &job.details, locale);
-    let text = if localized.is_empty() {
+    if localized.is_empty() {
         job.summary.clone()
     } else {
         localized
-    };
-    ChannelMessage {
-        summary: text,
-        details: job.details.clone(),
-        space_id: job.space_id,
-        project_id: job.project_id,
-        public_base_url: public_base_url.map(str::to_owned),
-        locale,
     }
 }
 
