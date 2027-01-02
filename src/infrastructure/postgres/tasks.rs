@@ -1,4 +1,5 @@
 mod bulk;
+mod dependencies;
 mod order;
 mod read;
 mod write;
@@ -14,18 +15,31 @@ use crate::application::{
     spaces::{Deletion, SpaceAccess},
     tasks::{
         ActivityPage, ActivityPageRequest, BoardTask, BulkEditOutcome, BulkEditTasks, CreateTask,
-        DeadlineScope, DeadlineTask, DeadlineTaskList, EditTask, HitSearch, SearchHit, TaskKey,
-        TaskReferenceHit, TaskSearch, TaskStore, TaskView, require_writer,
+        DeadlineScope, DeadlineTask, DeadlineTaskList, DependencyEdits, EditTask, HitSearch,
+        ProjectDependencyMap, SearchHit, TaskDependencies, TaskKey, TaskReferenceHit, TaskSearch,
+        TaskStore, TaskView, require_writer,
     },
 };
 use async_trait::async_trait;
 use sqlx::{PgPool, types::Decimal};
+use std::mem;
 use uuid::Uuid;
 
 pub(crate) struct PgTasks {
     pool: PgPool,
     events: LiveHub,
 }
+enum EditLock {
+    Shared,
+    Exclusive,
+}
+
+#[derive(Clone, Copy)]
+enum EditEvent {
+    Task(Uuid),
+    Project,
+}
+
 impl PgTasks {
     async fn lock_for_edit(
         &self,
@@ -36,6 +50,75 @@ impl PgTasks {
         require_writer(&projects::one(&mut tx, access).await?)?;
         read::lock(&mut tx, access.project, id).await?;
         Ok(tx)
+    }
+
+    async fn begin_edit_tx(
+        &self,
+        access: ProjectAccess,
+        lock: EditLock,
+    ) -> Result<Write, ProjectFailure> {
+        match lock {
+            EditLock::Exclusive => {
+                let (tx, visible) = access::exclusive(&self.pool, access).await?;
+                require_writer(&visible)?;
+                Ok(tx)
+            }
+            EditLock::Shared => {
+                let mut tx = access::shared(&self.pool, access).await?;
+                require_writer(&projects::one(&mut tx, access).await?)?;
+                Ok(tx)
+            }
+        }
+    }
+
+    fn emit_edit_event(&self, access: ProjectAccess, event: EditEvent) {
+        match event {
+            EditEvent::Project => self
+                .events
+                .project_changed(access.scope.space, access.project),
+            EditEvent::Task(id) => self
+                .events
+                .task_changed(access.scope.space, access.project, id),
+        }
+    }
+
+    async fn apply_edit_in_tx(
+        tx: &mut Write,
+        access: ProjectAccess,
+        id: Uuid,
+        mut input: EditTask,
+    ) -> Result<(TaskView, EditEvent), ProjectFailure> {
+        let dep_edits = mem::take(&mut input.dependencies);
+        if input.changes_order() {
+            lock_task_board(tx, access.project, id).await?;
+        }
+        read::lock(tx, access.project, id).await?;
+        let task = read::one(&mut **tx, access.project, id).await?;
+        write::edit(tx, access.scope.actor, task, input).await?;
+        let deps_changed = Self::apply_dep_edits(tx, access, id, &dep_edits).await?;
+        let updated = read::one(&mut **tx, access.project, id).await?;
+        let event = if deps_changed {
+            EditEvent::Project
+        } else {
+            EditEvent::Task(id)
+        };
+        Ok((updated, event))
+    }
+
+    async fn apply_dep_edits(
+        tx: &mut Write,
+        access: ProjectAccess,
+        id: Uuid,
+        edits: &DependencyEdits,
+    ) -> Result<bool, ProjectFailure> {
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        let scope = dependencies::DependencyScope {
+            project: access.project,
+            actor: access.scope.actor,
+        };
+        dependencies::apply_edits(tx, scope, id, edits).await
     }
 
     pub(crate) const fn new(pool: PgPool, events: LiveHub) -> Self {
@@ -163,18 +246,15 @@ impl TaskStore for PgTasks {
         id: Uuid,
         input: EditTask,
     ) -> Result<TaskView, ProjectFailure> {
-        let mut tx = access::shared(&self.pool, access).await?;
-        require_writer(&projects::one(&mut tx, access).await?)?;
-        if input.changes_order() {
-            lock_task_board(&mut tx, access.project, id).await?;
-        }
-        read::lock(&mut tx, access.project, id).await?;
-        let task = read::one(&mut *tx, access.project, id).await?;
-        write::edit(&mut tx, access.scope.actor, task, input).await?;
-        let updated = read::one(&mut *tx, access.project, id).await?;
+        let lock = if input.dependencies.is_empty() {
+            EditLock::Shared
+        } else {
+            EditLock::Exclusive
+        };
+        let mut tx = self.begin_edit_tx(access, lock).await?;
+        let (updated, event) = Self::apply_edit_in_tx(&mut tx, access, id, input).await?;
         access::commit(tx).await?;
-        self.events
-            .task_changed(access.scope.space, access.project, id);
+        self.emit_edit_event(access, event);
         Ok(updated)
     }
     async fn bulk_edit(
@@ -264,5 +344,69 @@ impl TaskStore for PgTasks {
         let truncated = tasks.len() > DEADLINE_LIMIT;
         tasks.truncate(DEADLINE_LIMIT);
         Ok(DeadlineTaskList { tasks, truncated })
+    }
+    async fn dependencies(
+        &self,
+        access: ProjectAccess,
+        id: Uuid,
+    ) -> Result<TaskDependencies, ProjectFailure> {
+        access::verify_visible_project(&self.pool, access).await?;
+        dependencies::read_for_task(&self.pool, access.project, id).await
+    }
+    async fn project_dependencies(
+        &self,
+        access: ProjectAccess,
+    ) -> Result<ProjectDependencyMap, ProjectFailure> {
+        access::verify_visible_project(&self.pool, access).await?;
+        dependencies::read_for_project(&self.pool, access.project).await
+    }
+    async fn add_dependency(
+        &self,
+        access: ProjectAccess,
+        blocker_id: Uuid,
+        dependent_id: Uuid,
+    ) -> Result<TaskDependencies, ProjectFailure> {
+        let (mut tx, visible) = access::exclusive(&self.pool, access).await?;
+        require_writer(&visible)?;
+        let scope = dependencies::DependencyScope {
+            project: access.project,
+            actor: access.scope.actor,
+        };
+        let edge = dependencies::DependencyEdge {
+            blocker: blocker_id,
+            dependent: dependent_id,
+        };
+        let changed = dependencies::add(&mut tx, scope, edge).await?;
+        let current = dependencies::read_for_task_tx(&mut tx, access.project, dependent_id).await?;
+        access::commit(tx).await?;
+        if changed {
+            self.events
+                .project_changed(access.scope.space, access.project);
+        }
+        Ok(current)
+    }
+    async fn remove_dependency(
+        &self,
+        access: ProjectAccess,
+        blocker_id: Uuid,
+        dependent_id: Uuid,
+    ) -> Result<(), ProjectFailure> {
+        let (mut tx, visible) = access::exclusive(&self.pool, access).await?;
+        require_writer(&visible)?;
+        let scope = dependencies::DependencyScope {
+            project: access.project,
+            actor: access.scope.actor,
+        };
+        let edge = dependencies::DependencyEdge {
+            blocker: blocker_id,
+            dependent: dependent_id,
+        };
+        let changed = dependencies::remove(&mut tx, scope, edge).await?;
+        access::commit(tx).await?;
+        if changed {
+            self.events
+                .project_changed(access.scope.space, access.project);
+        }
+        Ok(())
     }
 }

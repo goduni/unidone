@@ -7,7 +7,8 @@ use crate::application::{
     projects::ProjectFailure,
     tasks::{
         ActivityPage, ActivityPageRequest, BoardTask, BulkEditOutcome, DeadlineScope,
-        DeadlineTaskList, HitSearch, SearchHit, SharedTasks, TaskKey, TaskReferenceHit,
+        DeadlineTaskList, HitSearch, SearchHit, SharedTasks, TaskDependencies, TaskKey,
+        TaskReferenceHit,
     },
 };
 use crate::presentation::task_changes::TaskChanges;
@@ -15,9 +16,9 @@ use axum::{
     Extension, Json, Router,
     http::StatusCode,
     middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
-use input::{BulkEdit, Create};
+use input::{AddDependency, BulkEdit, Create};
 use response::TaskResponse;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -33,6 +34,13 @@ struct TaskPath {
     project: Uuid,
     task: Uuid,
 }
+#[derive(Deserialize)]
+struct DependencyPath {
+    space: Uuid,
+    project: Uuid,
+    task: Uuid,
+    blocker: Uuid,
+}
 
 pub(crate) fn routes(store: SharedTasks) -> Router<Auth> {
     let listing = listing_routes(store.clone());
@@ -41,6 +49,8 @@ pub(crate) fn routes(store: SharedTasks) -> Router<Auth> {
         .route("/bulk", post(bulk_edit))
         .route("/{task}", get(one).patch(edit).delete(remove))
         .route("/{task}/activity", get(activity))
+        .route("/{task}/dependencies", post(add_dependency))
+        .route("/{task}/dependencies/{blocker}", delete(remove_dependency))
         .layer(Extension(store));
     listing.nest("/api/spaces/{space}/projects/{project}/tasks", tasks)
 }
@@ -122,10 +132,17 @@ async fn list(
     actor: CurrentAccount,
     Path(path): Path<ProjectPath>,
 ) -> Result<Json<Vec<TaskResponse>>, ProjectFailure> {
-    let tasks = store
-        .list(actor.project_access(path.space, path.project))
-        .await?;
-    Ok(Json(tasks.into_iter().map(TaskResponse::from).collect()))
+    let access = actor.project_access(path.space, path.project);
+    let tasks = store.list(access).await?;
+    let mut deps = store.project_dependencies(access).await?;
+    let responses = tasks
+        .into_iter()
+        .map(|task| {
+            let task_deps = deps.remove(&task.id).unwrap_or_default();
+            TaskResponse::from_parts(task, task_deps)
+        })
+        .collect();
+    Ok(Json(responses))
 }
 async fn create(
     Extension(store): Extension<SharedTasks>,
@@ -139,19 +156,50 @@ async fn create(
             input.into_command(),
         )
         .await?;
-    Ok((StatusCode::CREATED, Json(task.into())))
+    Ok((
+        StatusCode::CREATED,
+        Json(TaskResponse::from_parts(task, TaskDependencies::default())),
+    ))
 }
 async fn one(
     Extension(store): Extension<SharedTasks>,
     actor: CurrentAccount,
     Path(path): Path<TaskPath>,
 ) -> Result<Json<TaskResponse>, ProjectFailure> {
+    let access = actor.project_access(path.space, path.project);
+    let task = store.get(access, path.task).await?;
+    let dependencies = store.dependencies(access, path.task).await?;
+    Ok(Json(TaskResponse::from_parts(task, dependencies)))
+}
+async fn add_dependency(
+    Extension(store): Extension<SharedTasks>,
+    actor: CurrentAccount,
+    Path(path): Path<TaskPath>,
+    Input(input): Input<AddDependency>,
+) -> Result<Json<TaskDependencies>, ProjectFailure> {
     Ok(Json(
         store
-            .get(actor.project_access(path.space, path.project), path.task)
-            .await?
-            .into(),
+            .add_dependency(
+                actor.project_access(path.space, path.project),
+                input.blocker_id,
+                path.task,
+            )
+            .await?,
     ))
+}
+async fn remove_dependency(
+    Extension(store): Extension<SharedTasks>,
+    actor: CurrentAccount,
+    Path(path): Path<DependencyPath>,
+) -> Result<StatusCode, ProjectFailure> {
+    store
+        .remove_dependency(
+            actor.project_access(path.space, path.project),
+            path.blocker,
+            path.task,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 async fn edit(
     Extension(store): Extension<SharedTasks>,

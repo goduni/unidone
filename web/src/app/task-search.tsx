@@ -3,7 +3,7 @@ import { type Space } from "../features/spaces";
 import { TaskLink } from "../features/tasks";
 import { api } from "../shared/http";
 import { useTr } from "../shared/i18n";
-import { object, str, list } from "../shared/decode";
+import { bool, object, str, list } from "../shared/decode";
 import { SearchField } from "../shared/controls";
 import { Picker } from "../shared/picker";
 import { Result, useRead } from "../shared/read";
@@ -17,6 +17,7 @@ const hits = list(
     title: str,
     project_name: str,
     project_id: str,
+    is_blocked: bool,
   }),
 );
 function useTaskSearch(

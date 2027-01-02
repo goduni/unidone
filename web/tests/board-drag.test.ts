@@ -23,6 +23,7 @@ function makeTask(
     priority: "none",
     label_ids: [],
     is_complete: false,
+    is_blocked: false,
     assignee_id: null,
     parent_id: null,
     due_at: null,

@@ -19,6 +19,7 @@ export function taskApi() {
     assignee_id: null,
     due_at: null,
     is_complete: false,
+    is_blocked: false,
   };
   const board = {
     id: "b",
@@ -47,7 +48,8 @@ export function taskApi() {
         return Response.json([
           { ...item, child_count: 0, cover_id: null, cover_name: null },
         ]);
-      if (path === endpoint) return Response.json(item);
+      if (path === endpoint)
+        return Response.json({ ...item, blocked_by: [], blocks: [] });
       if (path === project + "/tasks") return Response.json([item]);
       if (path === project + "/boards") return Response.json([board]);
       if (path === project + "/boards/" + board.id) return Response.json(board);

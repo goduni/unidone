@@ -362,6 +362,64 @@ export function describeActivity(
           )
         : tr("удалил(а) файл", "removed a file", undefined, locale);
     }
+    case "dependency_added": {
+      const reference = asText(d.reference);
+      const title = asText(d.title);
+      const target =
+        reference && title ? `${reference} «${title}»` : (reference ?? title);
+      if (d.direction === "blocks") {
+        return target
+          ? tr(
+              "добавил(а) блокируемую задачу {target}",
+              "added blocked task {target}",
+              { target },
+              locale,
+            )
+          : tr(
+              "добавил(а) блокируемую задачу",
+              "added a blocked task",
+              undefined,
+              locale,
+            );
+      }
+      return target
+        ? tr(
+            "добавил(а) блокер {target}",
+            "added blocker {target}",
+            { target },
+            locale,
+          )
+        : tr("добавил(а) блокер", "added a blocker", undefined, locale);
+    }
+    case "dependency_removed": {
+      const reference = asText(d.reference);
+      const title = asText(d.title);
+      const target =
+        reference && title ? `${reference} «${title}»` : (reference ?? title);
+      if (d.direction === "blocks") {
+        return target
+          ? tr(
+              "убрал(а) блокируемую задачу {target}",
+              "removed blocked task {target}",
+              { target },
+              locale,
+            )
+          : tr(
+              "убрал(а) блокируемую задачу",
+              "removed a blocked task",
+              undefined,
+              locale,
+            );
+      }
+      return target
+        ? tr(
+            "убрал(а) блокер {target}",
+            "removed blocker {target}",
+            { target },
+            locale,
+          )
+        : tr("убрал(а) блокер", "removed a blocker", undefined, locale);
+    }
     default:
       return tr("обновил(а) задачу", "updated the task", undefined, locale);
   }

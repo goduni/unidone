@@ -1,6 +1,6 @@
 use super::super::input::TaskLookup;
 use super::super::input::files::{DeleteTask, File, Upload};
-use super::super::output::{Download, TaskCard};
+use super::super::output::{Download, Task, TaskCard};
 use super::{Tracker, extended_protection};
 use crate::application::attachments::{Attachment, TaskAccess, UploadDetails, UploadTicket};
 use crate::presentation::problem::Problem;
@@ -37,7 +37,7 @@ impl Tracker {
     #[tool(
         name = "get_task",
         meta = extended_protection(),
-        description = "Read a task by key, including its attachment IDs and metadata.",
+        description = "Read a task by key, including its blocked_by/blocks dependencies, attachment IDs and metadata.",
         annotations(read_only_hint = true)
     )]
     async fn task_with_attachments(
@@ -45,6 +45,7 @@ impl Tracker {
         Parameters(input): Parameters<TaskLookup>,
     ) -> Result<Json<TaskCard>, Problem> {
         let (project, task) = self.task(input.space_id, &input.task_key).await?;
+        let dependencies = self.stores.tasks.dependencies(project, task.id).await?;
         let attachments = self
             .stores
             .attachments
@@ -54,7 +55,7 @@ impl Tracker {
             })
             .await?;
         Ok(Json(TaskCard {
-            task: task.into(),
+            task: Task::with_dependencies(task, dependencies),
             attachments,
         }))
     }

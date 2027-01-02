@@ -550,7 +550,8 @@
   min-width: 0;
 }
 .priority-badge,
-.label-chip {
+.label-chip,
+.blocked-badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -564,6 +565,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.blocked-badge {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+  flex-shrink: 0;
+}
+.blocked-badge svg {
+  flex: none;
 }
 :is(.priority-badge, .priority-dot)[data-priority="low"] {
   --priority-tone: #6b7280;

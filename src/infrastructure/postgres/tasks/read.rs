@@ -14,6 +14,15 @@ macro_rules! task_query {
     ($suffix:literal) => {
         concat!(
             "SELECT t.*, p.key, c.is_complete,
+                    EXISTS (
+                        SELECT 1
+                        FROM task_dependencies d
+                        JOIN tasks blocker ON blocker.project_id = d.project_id AND blocker.id = d.blocker_id
+                        JOIN board_columns bc ON bc.board_id = blocker.board_id AND bc.id = blocker.column_id
+                        WHERE d.project_id = t.project_id
+                          AND d.blocked_id = t.id
+                          AND NOT bc.is_complete
+                    ) AS is_blocked,
                     (SELECT count(*) FROM task_comments WHERE task_id = t.id) AS comment_count,
                     COALESCE((SELECT array_agg(tl.label_id ORDER BY tl.label_id)
                               FROM task_labels tl WHERE tl.task_id = t.id), '{}') AS label_ids,

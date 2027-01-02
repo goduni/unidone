@@ -14,7 +14,7 @@ import {
   shortDate,
 } from "../../shared/ui";
 import { TaskDeadline } from "./deadline";
-import { LabelChips, PriorityBadge } from "./badges";
+import { BlockedBadge, LabelChips, PriorityBadge } from "./badges";
 import { RowChoiceEditor, RowDeadlineEditor } from "./row-editors";
 import {
   assigneeLabel,
@@ -116,9 +116,12 @@ export function TaskRow({
       person
     );
   const hasBadges =
-    currentItem.priority !== "none" || item.label_ids.length > 0;
+    item.is_blocked ||
+    currentItem.priority !== "none" ||
+    item.label_ids.length > 0;
   const badges = hasBadges ? (
     <>
+      {item.is_blocked && <BlockedBadge />}
       <PriorityBadge priority={currentItem.priority} />
       <LabelChips labelIds={item.label_ids} labelsById={labelsById} />
     </>
@@ -269,8 +272,9 @@ export function TaskRow({
           </span>
           <a className="task-title" href={taskPath}>
             <span>{item.title}</span>
-            {item.label_ids.length > 0 && (
+            {(item.is_blocked || item.label_ids.length > 0) && (
               <span className="list-badges">
+                {item.is_blocked && <BlockedBadge />}
                 <LabelChips labelIds={item.label_ids} labelsById={labelsById} />
               </span>
             )}

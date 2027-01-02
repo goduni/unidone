@@ -21,6 +21,9 @@ mod client;
 #[path = "spaces_api/comments.rs"]
 mod comments;
 #[cfg(test)]
+#[path = "spaces_api/dependencies.rs"]
+mod dependencies;
+#[cfg(test)]
 #[path = "spaces_api/errors.rs"]
 mod errors;
 #[cfg(test)]

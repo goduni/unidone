@@ -43,6 +43,12 @@ impl Create {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct AddDependency {
+    pub blocker_id: Uuid,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct BulkEdit {
     task_ids: Vec<Uuid>,
     #[serde(default, deserialize_with = "specified")]

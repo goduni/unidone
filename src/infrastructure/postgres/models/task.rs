@@ -11,6 +11,7 @@ pub(in crate::infrastructure::postgres) struct TaskRow {
     due_at: Option<OffsetDateTime>,
     parent_reference: Option<String>,
     is_complete: bool,
+    is_blocked: bool,
     comment_count: i64,
     label_ids: Vec<Uuid>,
     id: Uuid,
@@ -59,6 +60,7 @@ impl TaskRow {
                 updated_at: self.updated_at.into(),
             },
             is_complete: self.is_complete,
+            is_blocked: self.is_blocked,
             comment_count: self.comment_count,
             label_ids: self.label_ids,
         }

@@ -5,7 +5,8 @@ use crate::{
         field::Field,
         projects::ProjectAccess,
         tasks::{
-            BulkEditOutcome, BulkEditTarget, BulkEditTasks, ColumnMove, EditTask, TaskIds, TaskView,
+            BulkEditOutcome, BulkEditTarget, BulkEditTasks, ColumnMove, DependencyEdits, EditTask,
+            TaskIds, TaskView,
         },
     },
 };
@@ -185,5 +186,6 @@ fn build_task_edit(input: &BulkEditTasks, task: &TaskView) -> EditTask {
         position: Field::Keep,
         priority: input.priority,
         label_ids: input.labels_for_task(&task.label_ids),
+        dependencies: DependencyEdits::default(),
     }
 }

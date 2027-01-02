@@ -1,7 +1,9 @@
 mod activity;
 mod key;
 mod listing;
-pub(crate) use activity::{ActivityEvent, ActivityPage, ActivityPageRequest, TaskActivity};
+pub(crate) use activity::{
+    ActivityEvent, ActivityPage, ActivityPageRequest, DependencyActivity, TaskActivity,
+};
 pub(crate) use listing::{
     BoardTask, DeadlineScope, DeadlineTask, DeadlineTaskList, HitSearch, SearchHit,
     TaskReferenceHit,
@@ -12,9 +14,10 @@ mod store;
 pub(crate) use key::TaskKey;
 pub(crate) use model::{
     BulkEditOutcome, BulkEditTarget, BulkEditTasks, BulkLabelEdit, ColumnMove, CreateTask,
-    EditTask, MAX_BULK_TASKS, SEARCH_PAGE_SIZE, TaskIds, TaskSearch, TaskView,
+    DependencyEdits, EditTask, MAX_BULK_TASKS, SEARCH_PAGE_SIZE, TaskDependencies,
+    TaskDependencySummary, TaskIds, TaskSearch, TaskView,
 };
-pub(crate) use store::{SharedTasks, TaskStore};
+pub(crate) use store::{ProjectDependencyMap, SharedTasks, TaskStore};
 
 use crate::{
     ProjectRole,

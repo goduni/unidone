@@ -58,6 +58,13 @@ impl ActivityPageRequest {
     }
 }
 
+pub(crate) struct DependencyActivity<'event> {
+    pub direction: &'event str,
+    pub task_id: Uuid,
+    pub reference: &'event str,
+    pub title: &'event str,
+}
+
 pub(crate) enum ActivityEvent<'event> {
     Created {
         column: &'event str,
@@ -95,6 +102,8 @@ pub(crate) enum ActivityEvent<'event> {
     AttachmentRemoved {
         file_name: &'event str,
     },
+    DependencyAdded(DependencyActivity<'event>),
+    DependencyRemoved(DependencyActivity<'event>),
 }
 
 impl ActivityEvent<'_> {
@@ -110,6 +119,8 @@ impl ActivityEvent<'_> {
             Self::LabelsChanged { .. } => "labels_changed",
             Self::AttachmentAdded { .. } => "attachment_added",
             Self::AttachmentRemoved { .. } => "attachment_removed",
+            Self::DependencyAdded(_) => "dependency_added",
+            Self::DependencyRemoved(_) => "dependency_removed",
         }
     }
 
@@ -128,8 +139,20 @@ impl ActivityEvent<'_> {
             Self::AttachmentAdded { file_name } | Self::AttachmentRemoved { file_name } => {
                 json!({ "file_name": file_name })
             }
+            Self::DependencyAdded(change) | Self::DependencyRemoved(change) => {
+                dependency_json(change)
+            }
         }
     }
+}
+
+fn dependency_json(change: &DependencyActivity<'_>) -> Value {
+    json!({
+        "direction": change.direction,
+        "task_id": change.task_id,
+        "reference": change.reference,
+        "title": change.title,
+    })
 }
 
 fn pair_json<T: Serialize>(from: T, to: T) -> Value {
@@ -139,4 +162,34 @@ fn pair_json<T: Serialize>(from: T, to: T) -> Value {
 fn format_time(moment: Option<OffsetDateTime>) -> Option<String> {
     let stamp = moment?;
     stamp.format(&Rfc3339).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ActivityEvent, DependencyActivity};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    #[test]
+    fn dependency_activity_serializes_kind_and_details() {
+        let id = Uuid::new_v4();
+        let added = ActivityEvent::DependencyAdded(DependencyActivity {
+            direction: "blocked_by",
+            task_id: id,
+            reference: "UNIDONE-1",
+            title: "Setup",
+        });
+        assert_eq!(added.kind(), "dependency_added");
+        assert_eq!(
+            added.details(),
+            json!({"direction": "blocked_by", "task_id": id, "reference": "UNIDONE-1", "title": "Setup"})
+        );
+        let removed = ActivityEvent::DependencyRemoved(DependencyActivity {
+            direction: "blocks",
+            task_id: id,
+            reference: "UNIDONE-2",
+            title: "Ship",
+        });
+        assert_eq!(removed.kind(), "dependency_removed");
+    }
 }

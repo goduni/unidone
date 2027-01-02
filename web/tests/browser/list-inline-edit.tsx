@@ -59,6 +59,7 @@ type MockTask = {
   assignee_id: string | null;
   due_at: string | null;
   is_complete: boolean;
+  is_blocked: boolean;
   comment_count: number;
   child_count: number;
   cover_id: string | null;
@@ -81,6 +82,7 @@ const tasks: MockTask[] = [
     assignee_id: null,
     due_at: null,
     is_complete: false,
+    is_blocked: false,
     comment_count: 0,
     child_count: 0,
     cover_id: null,

@@ -31,10 +31,11 @@ import {
   matchesTask,
   patchTask,
   projectData,
-  task,
+  taskDetail,
 } from "./model";
 import type { Task, TaskPatch } from "./model";
-import { LabelChips, PriorityBadge } from "./badges";
+import { BlockedBadge, LabelChips, PriorityBadge } from "./badges";
+import { TaskDependenciesSection } from "./dependencies";
 import { Discussion } from "./discussion";
 import { TaskDescription } from "./description";
 import { instant, localInput, useCurrentMinute } from "../../shared/date";
@@ -79,7 +80,7 @@ export function TaskDetails({
     path,
     async (signal) => {
       const [item, context] = await Promise.all([
-        api("/api" + path, { signal }).then(task),
+        api("/api" + path, { signal }).then(taskDetail),
         projectData(project, signal),
       ]);
       return { item, context };
@@ -145,6 +146,7 @@ export function TaskDetails({
                 </a>
                 <span aria-hidden="true">/</span>
                 <span className="task-key">{item.reference}</span>
+                {item.is_blocked && <BlockedBadge />}
                 {writable && (
                   <IconButton
                     icon="trash"
@@ -342,6 +344,13 @@ export function TaskDetails({
                   </ul>
                 </section>
               )}
+              <TaskDependenciesSection
+                project={project}
+                item={item}
+                tasks={context.tasks}
+                writable={writable}
+                reload={data.reload}
+              />
               <Files path={path} writable={writable} />
               <Discussion
                 taskId={id}
