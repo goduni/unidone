@@ -52,6 +52,11 @@ for (const [scenario, name, expected] of [
     "ok",
   ],
   [
+    "board-url-filters",
+    "board and list filters, search, sort and hideEmpty sync with URL across reloads and navigation",
+    "ok",
+  ],
+  [
     "list-inline-edit",
     "task list rows edit priority, assignee and deadline inline and respect read access",
     "ok",
@@ -183,6 +188,7 @@ for (const [scenario, name, expected] of [
             scenario === "overview-my-tasks" ||
             scenario === "task-notifications" ||
             scenario === "list-sort" ||
+            scenario === "board-url-filters" ||
             scenario === "list-inline-edit" ||
             scenario === "space-actions" ||
             scenario === "create-space" ||

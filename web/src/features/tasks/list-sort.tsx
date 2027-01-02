@@ -64,6 +64,10 @@ const sortValues = {
 };
 export type ListSort = { field: keyof typeof sortValues; descending: boolean };
 
+export function isSortField(value: string): value is ListSort["field"] {
+  return Object.hasOwn(sortValues, value);
+}
+
 const collators = new Map<Locale, Intl.Collator>();
 function collatorFor(locale: Locale) {
   let collator = collators.get(locale);

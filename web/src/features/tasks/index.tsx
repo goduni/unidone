@@ -3,7 +3,13 @@ import { filterPeople } from "./choices";
 import { InlineField } from "../../shared/inline-field";
 import { Disclosure, SearchField, ViewNav } from "../../shared/controls";
 import { list } from "../../shared/decode";
-import { useCallback, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useCurrentMinute } from "../../shared/date";
 import { useLiveEvents } from "../../shared/events";
 import { useTr } from "../../shared/i18n";
@@ -44,8 +50,29 @@ import {
   type BoardInfo,
 } from "./model";
 import { ListSortHeader, sortList, type ListSort } from "./list-sort";
+import {
+  DEFAULT_BOARD_QUERY,
+  buildBoardSearch,
+  getBoardLocationVersion,
+  isBoardPathname,
+  parseBoardSearch,
+  replaceBoardSearch,
+  sameBoardQuery,
+  subscribePopstate,
+  type BoardQueryState,
+  type BoardViewMode,
+} from "./board-query";
 export { TaskDetails, ProjectSearch, TaskLink } from "./details";
 export { ListSortHeader, sortList, type ListSort } from "./list-sort";
+export {
+  DEFAULT_BOARD_QUERY,
+  boardReturnHref,
+  buildBoardSearch,
+  clearRememberedBoardSearches,
+  parseBoardSearch,
+  rememberBoardSearch,
+  type BoardQueryState,
+} from "./board-query";
 export { ColumnDraft, CreateTask } from "./create";
 export {
   readTasks,
@@ -54,7 +81,7 @@ export {
   type BulkEditPayload,
   type Task,
 } from "./model";
-export type TaskViewMode = "list" | "board" | "calendar";
+export type TaskViewMode = BoardViewMode;
 export async function boardTasks(
   project: string,
   id: string,
@@ -153,25 +180,99 @@ export function BoardTasks({
   } | null>(null);
   const activeSettingsColumn =
     settingsColumn?.board === id ? settingsColumn.id : null;
-  const [who, selectWho] = useState(""),
-    [priorityFilter, selectPriority] = useState<"" | TaskPriority>(""),
-    [labelFilter, selectLabel] = useState(""),
-    [deadline, selectDeadline] = useState(false),
-    [hideEmpty, setHideEmpty] = useState(false);
+  const boardPath = project + "/boards/" + id;
+  const onBoardPath =
+    typeof location !== "undefined" &&
+    isBoardPathname(location.pathname, boardPath);
+  const currentLocationSearch = onBoardPath ? location.search : "";
+  const locationVersion = useSyncExternalStore(
+    subscribePopstate,
+    getBoardLocationVersion,
+    () => 0,
+  );
+  const [seenLocationVersion, setSeenLocationVersion] =
+    useState(locationVersion);
+  const [boardQuery, setBoardQuery] = useState<BoardQueryState>(() =>
+    onBoardPath ? parseBoardSearch(currentLocationSearch) : DEFAULT_BOARD_QUERY,
+  );
+  if (locationVersion !== seenLocationVersion) {
+    setSeenLocationVersion(locationVersion);
+    if (onBoardPath) {
+      const parsed = parseBoardSearch(currentLocationSearch);
+      if (!sameBoardQuery(boardQuery, parsed)) {
+        setBoardQuery(parsed);
+      }
+    }
+  }
+  const {
+    assignee: who,
+    priority: priorityFilter,
+    label: labelFilter,
+    deadline,
+    hideEmpty,
+    query,
+    sort,
+  } = boardQuery;
+  const selectWho = useCallback(
+    (assignee: string) =>
+      setBoardQuery((prev) =>
+        prev.assignee === assignee ? prev : { ...prev, assignee },
+      ),
+    [],
+  );
+  const selectPriority = useCallback(
+    (priority: "" | TaskPriority) =>
+      setBoardQuery((prev) =>
+        prev.priority === priority ? prev : { ...prev, priority },
+      ),
+    [],
+  );
+  const selectLabel = useCallback(
+    (label: string) =>
+      setBoardQuery((prev) =>
+        prev.label === label ? prev : { ...prev, label },
+      ),
+    [],
+  );
+  const selectDeadline = useCallback(
+    (next: boolean) =>
+      setBoardQuery((prev) =>
+        prev.deadline === next ? prev : { ...prev, deadline: next },
+      ),
+    [],
+  );
+  const setHideEmpty = useCallback(
+    (next: boolean) =>
+      setBoardQuery((prev) =>
+        prev.hideEmpty === next ? prev : { ...prev, hideEmpty: next },
+      ),
+    [],
+  );
+  const setQuery = useCallback(
+    (next: string) =>
+      setBoardQuery((prev) =>
+        prev.query === next ? prev : { ...prev, query: next },
+      ),
+    [],
+  );
+  const setSort = useCallback(
+    (next: ListSort) =>
+      setBoardQuery((prev) =>
+        prev.sort.field === next.field &&
+        prev.sort.descending === next.descending
+          ? prev
+          : { ...prev, sort: next },
+      ),
+    [],
+  );
   const [collapsed, collapse] = useState<string[]>([]);
   const [createdColumn, setCreatedColumn] = useState<string>();
   const focusNewColumn = useCallback((heading: HTMLHeadingElement | null) => {
     if (heading && document.activeElement === document.body) heading.focus();
   }, []);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<ListSort>({
-    field: "number",
-    descending: false,
-  });
   const [selected, setSelected] = useState<string[]>([]);
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const search = query.trim();
-  const boardPath = project + "/boards/" + id;
   const filteredRows = useRead(boardPath + "?q=" + search, async (signal) => {
     if (!search) return new Set<string>();
     const matches = list(boardTask)(
@@ -183,18 +284,56 @@ export function BoardTasks({
     return new Set(matches.map((item) => item.id));
   });
   const searchReady = !search || filteredRows.state.status === "ready";
+  const current = data.state.status === "ready" ? data.state.value : undefined;
+  const activeWho =
+    !current ||
+    !who ||
+    who === "none" ||
+    current.peopleById.has(who) ||
+    current.rows.some((t) => t.assignee_id === who)
+      ? who
+      : "";
+  const activeLabel =
+    !current || !labelFilter || current.labelsById.has(labelFilter)
+      ? labelFilter
+      : "";
+  if (current && (activeWho !== who || activeLabel !== labelFilter)) {
+    setBoardQuery((prev) => ({
+      ...prev,
+      assignee: activeWho,
+      label: activeLabel,
+    }));
+  }
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !isBoardPathname(location.pathname, boardPath)
+    ) {
+      return;
+    }
+    const effectiveState: BoardQueryState = {
+      ...boardQuery,
+      assignee: activeWho,
+      label: activeLabel,
+    };
+    const nextSearch = buildBoardSearch(location.search, effectiveState, view);
+    replaceBoardSearch(boardPath, nextSearch);
+  }, [activeLabel, activeWho, boardPath, boardQuery, view]);
   const filterCount =
-    Number(Boolean(who)) +
+    Number(Boolean(activeWho)) +
     Number(Boolean(priorityFilter)) +
-    Number(Boolean(labelFilter)) +
+    Number(Boolean(activeLabel)) +
     Number(deadline) +
     Number(Boolean(search));
   const resetFilters = () => {
-    setQuery("");
-    selectWho("");
-    selectPriority("");
-    selectLabel("");
-    selectDeadline(false);
+    setBoardQuery((prev) => ({
+      ...prev,
+      query: "",
+      assignee: "",
+      priority: "",
+      label: "",
+      deadline: false,
+    }));
   };
   const openCreate = (column?: string) => {
     setColumn(column);
@@ -207,7 +346,6 @@ export function BoardTasks({
     projectLinkLabel = projectAdmin
       ? tr("Управление проектом", "Project settings")
       : tr("О проекте", "About project");
-  const current = data.state.status === "ready" ? data.state.value : undefined;
   const canDragTasks =
     (boardView || listView) && writable && (current?.columns.length ?? 0) >= 1;
   const canDragColumns =
@@ -288,20 +426,20 @@ export function BoardTasks({
           const availableBoards = boards.some((entry) => entry.id === id)
             ? boards
             : [...boards, loadedBoard];
-          const filteredMember = peopleById.get(who);
+          const filteredMember = peopleById.get(activeWho);
           const selectedPerson = assigneeLabel(
-            who === "none" ? null : who,
+            activeWho === "none" ? null : activeWho,
             filteredMember,
             locale,
           );
-          const selectedLabel = labelFilter
-            ? labelsById.get(labelFilter)
+          const selectedLabel = activeLabel
+            ? labelsById.get(activeLabel)
             : undefined;
           const visible = (sorted ?? rows).filter(
             (t) =>
-              (!who || (t.assignee_id ?? "none") === who) &&
+              (!activeWho || (t.assignee_id ?? "none") === activeWho) &&
               (!priorityFilter || t.priority === priorityFilter) &&
-              (!labelFilter || t.label_ids.includes(labelFilter)) &&
+              (!activeLabel || t.label_ids.includes(activeLabel)) &&
               (!deadline || t.due_at) &&
               (!search ||
                 (filteredRows.state.status === "ready" &&
@@ -414,7 +552,18 @@ export function BoardTasks({
                   label={tr("Вид задач", "Task view")}
                   choices={(["list", "board", "calendar"] as const).map(
                     (v) => ({
-                      href: boardPath + "?view=" + v,
+                      href:
+                        boardPath +
+                        buildBoardSearch(
+                          currentLocationSearch,
+                          {
+                            ...boardQuery,
+                            assignee: activeWho,
+                            label: activeLabel,
+                          },
+                          v,
+                          { forceView: true },
+                        ),
                       label:
                         v === "list"
                           ? tr("Список", "List")
@@ -485,7 +634,7 @@ export function BoardTasks({
                       <Icon name="close" size={12} />
                     </Button>
                   )}
-                  {who && (
+                  {activeWho && (
                     <Button
                       variant="quiet"
                       aria-label={tr(
@@ -579,7 +728,7 @@ export function BoardTasks({
                     <Picker
                       label={tr("Исполнитель", "Assignee")}
                       searchable
-                      value={who}
+                      value={activeWho}
                       onChange={selectWho}
                       options={filterPeople(people, rows, locale)}
                     />
@@ -604,7 +753,7 @@ export function BoardTasks({
                       <Picker
                         label={tr("Метка", "Label")}
                         searchable
-                        value={labelFilter}
+                        value={activeLabel}
                         onChange={selectLabel}
                         options={[
                           { value: "", label: tr("Любая метка", "Any label") },
