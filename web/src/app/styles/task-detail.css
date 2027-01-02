@@ -423,13 +423,18 @@
 }
 .subtask-draft-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   padding: 6px 8px;
   border: 1px solid var(--input-edge);
   border-radius: var(--radius-control);
   background: var(--canvas);
+}
+.subtask-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 .subtask-draft-row:focus-within {
   border-color: var(--focus);
@@ -456,11 +461,11 @@
     display: none;
   }
   .subtask-draft-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
   }
-  .subtask-draft-submit {
+  .subtask-draft-actions {
     grid-column: 1 / -1;
-    justify-self: end;
+    justify-content: flex-end;
   }
 }
 

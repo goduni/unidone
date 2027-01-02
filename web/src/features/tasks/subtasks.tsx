@@ -236,24 +236,31 @@ export function Subtasks({
               onChange={(event) => setTitle(event.target.value)}
               onKeyDown={handleEscape}
             />
-            <Button
-              type="submit"
-              variant="primary"
-              className="subtask-draft-submit"
-              disabled={busy || !title.trim()}
-              aria-busy={busy}
-              onKeyDown={handleEscape}
-            >
-              {busy && <span className="action-progress" aria-hidden="true" />}
-              {tr("Добавить", "Add")}
-            </Button>
-            <IconButton
-              icon="close"
-              disabled={busy}
-              label={tr("Отменить создание подзадачи", "Cancel adding subtask")}
-              onClick={cancel}
-              onKeyDown={handleEscape}
-            />
+            <div className="subtask-draft-actions">
+              <Button
+                type="submit"
+                variant="primary"
+                className="subtask-draft-submit"
+                disabled={busy || !title.trim()}
+                aria-busy={busy}
+                onKeyDown={handleEscape}
+              >
+                {busy && (
+                  <span className="action-progress" aria-hidden="true" />
+                )}
+                {tr("Добавить", "Add")}
+              </Button>
+              <IconButton
+                icon="close"
+                disabled={busy}
+                label={tr(
+                  "Отменить создание подзадачи",
+                  "Cancel adding subtask",
+                )}
+                onClick={cancel}
+                onKeyDown={handleEscape}
+              />
+            </div>
           </div>
           {error && <Feedback kind="error">{error}</Feedback>}
         </form>

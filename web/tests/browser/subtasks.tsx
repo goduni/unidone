@@ -244,6 +244,12 @@ async function check() {
     () => !document.querySelector(".subtask-draft"),
     "inline draft closed on Escape",
   );
+  await waitFor(
+    () =>
+      document.activeElement ===
+      document.querySelector<HTMLButtonElement>(".subtask-add-trigger"),
+    "focus restored to Add subtask button after Escape",
+  );
 
   // 5. Mark first subtask complete -> progress updates to 1 / 2 and StatusMark reflects done.
   const firstChild = tasks.find((t) => t.title === "Первая подзадача");

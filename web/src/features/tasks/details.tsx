@@ -87,6 +87,7 @@ export function TaskDetails({
     },
     true,
   );
+  // Reload on any task/project change in this project so subtask additions and completions update live.
   useLiveEvents(
     (event) =>
       ((event.scope === "task" || event.scope === "project") &&
