@@ -42,6 +42,9 @@ mod project_api;
 #[path = "spaces_api/projects.rs"]
 mod projects;
 #[cfg(test)]
+#[path = "spaces_api/search.rs"]
+mod search;
+#[cfg(test)]
 #[path = "spaces_api/tasks.rs"]
 mod tasks;
 #[cfg(test)]

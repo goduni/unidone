@@ -1,11 +1,11 @@
-use super::{ProjectFailure, Write};
+use super::{ProjectFailure, Write, search::ParsedSearch};
 use crate::application::tasks::{SEARCH_PAGE_SIZE, TaskSearch};
 use crate::{
     BoardColumn, TaskPriority,
     application::tasks::TaskView,
     infrastructure::postgres::models::{board_column::BoardColumnRow, task::TaskRow},
 };
-use sqlx::{PgExecutor, types::Decimal};
+use sqlx::{PgExecutor, Postgres, postgres::PgArguments, query::QueryAs, types::Decimal};
 use uuid::Uuid;
 
 const MAX_PROJECT_LIST_TASKS: i64 = 5000;
@@ -13,7 +13,10 @@ const MAX_PROJECT_LIST_TASKS: i64 = 5000;
 macro_rules! task_query {
     ($suffix:literal) => {
         concat!(
-            "SELECT t.*, p.key, c.is_complete,
+            "SELECT t.id, t.project_id, t.number, t.title, t.description, t.board_id,
+                    t.column_id, t.position, t.priority, t.parent_id, t.created_by,
+                    t.assignee_id, t.due_at, t.created_at, t.updated_at,
+                    p.key, c.is_complete,
                     (SELECT count(*) FROM task_comments WHERE task_id = t.id) AS comment_count,
                     COALESCE((SELECT array_agg(tl.label_id ORDER BY tl.label_id)
                               FROM task_labels tl WHERE tl.task_id = t.id), '{}') AS label_ids,
@@ -26,20 +29,6 @@ macro_rules! task_query {
             $suffix
         )
     };
-}
-
-pub(super) fn like_pattern(query: &str) -> String {
-    let lowered = query.to_lowercase();
-    let mut escaped = String::with_capacity(lowered.len().saturating_add(2));
-    escaped.push('%');
-    for ch in lowered.chars() {
-        if matches!(ch, '\\' | '%' | '_') {
-            escaped.push('\\');
-        }
-        escaped.push(ch);
-    }
-    escaped.push('%');
-    escaped
 }
 
 pub(super) async fn list<'exec>(
@@ -85,29 +74,23 @@ pub(super) async fn by_number<'exec>(
         .ok_or(ProjectFailure::TaskUnavailable)
 }
 
-const SEARCH_SQL: &str = task_query!(
+const SEARCH_FILTERED_SQL: &str = task_query!(
     " AND t.number > $2
-      AND ($3::text IS NULL OR lower(t.title) LIKE $3 ESCAPE '\\' OR lower(COALESCE(t.description, '')) LIKE $3 ESCAPE '\\')
-      AND ($4::uuid IS NULL OR t.assignee_id = $4)
-      AND ($5::boolean IS NULL OR c.is_complete = $5)
-      AND ($6::uuid IS NULL OR t.column_id = $6)
-      AND ($7::uuid IS NULL OR t.parent_id = $7)
-      AND ($8::text IS NULL OR t.priority = $8)
-      AND ($9::uuid IS NULL OR EXISTS(SELECT FROM task_labels tl WHERE tl.task_id = t.id AND tl.label_id = $9))
-      AND ($10::uuid IS NULL OR t.board_id = $10)
-      ORDER BY t.number LIMIT $11"
+      AND ($3::uuid IS NULL OR t.assignee_id = $3)
+      AND ($4::boolean IS NULL OR c.is_complete = $4)
+      AND ($5::uuid IS NULL OR t.column_id = $5)
+      AND ($6::uuid IS NULL OR t.parent_id = $6)
+      AND ($7::text IS NULL OR t.priority = $7)
+      AND ($8::uuid IS NULL OR EXISTS(SELECT FROM task_labels tl WHERE tl.task_id = t.id AND tl.label_id = $8))
+      AND ($9::uuid IS NULL OR t.board_id = $9)
+      ORDER BY t.number LIMIT $10"
 );
 
-pub(super) async fn search<'exec>(
-    executor: impl PgExecutor<'exec>,
-    project: Uuid,
-    filter: TaskSearch,
-) -> Result<Vec<TaskView>, ProjectFailure> {
-    let pattern = filter.query.as_deref().map(like_pattern);
-    let rows = sqlx::query_as::<_, TaskRow>(SEARCH_SQL)
-        .bind(project)
-        .bind(Decimal::from(filter.after_number))
-        .bind(pattern)
+fn bind_search_filters<'query>(
+    statement: QueryAs<'query, Postgres, TaskRow, PgArguments>,
+    filter: &TaskSearch,
+) -> QueryAs<'query, Postgres, TaskRow, PgArguments> {
+    statement
         .bind(filter.assignee_id)
         .bind(filter.is_complete)
         .bind(filter.column_id)
@@ -116,10 +99,55 @@ pub(super) async fn search<'exec>(
         .bind(filter.label_id)
         .bind(filter.board_id)
         .bind(i64::from(SEARCH_PAGE_SIZE.saturating_add(1)))
+}
+
+pub(super) async fn search<'exec>(
+    executor: impl PgExecutor<'exec>,
+    project: Uuid,
+    filter: TaskSearch,
+) -> Result<Vec<TaskView>, ProjectFailure> {
+    let trimmed = filter
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let rows = match trimmed {
+        Some(text) => search_ranked(executor, project, text, &filter).await?,
+        None => search_filtered(executor, project, &filter).await?,
+    };
+    Ok(rows.into_iter().map(TaskRow::into_view).collect())
+}
+
+async fn search_filtered<'exec>(
+    executor: impl PgExecutor<'exec>,
+    project: Uuid,
+    filter: &TaskSearch,
+) -> Result<Vec<TaskRow>, ProjectFailure> {
+    bind_search_filters(
+        sqlx::query_as::<_, TaskRow>(SEARCH_FILTERED_SQL)
+            .bind(project)
+            .bind(Decimal::from(filter.after_number)),
+        filter,
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(ProjectFailure::storage("search tasks"))
+}
+
+async fn search_ranked<'exec>(
+    executor: impl PgExecutor<'exec>,
+    project: Uuid,
+    query: &str,
+    filter: &TaskSearch,
+) -> Result<Vec<TaskRow>, ProjectFailure> {
+    let parsed = ParsedSearch::parse(query);
+    let offset = i64::try_from(filter.after_number).unwrap_or(i64::MAX);
+    let base = parsed.bind_to(sqlx::query_as(include_str!("search_ranked.sql")).bind(project));
+    bind_search_filters(base, filter)
+        .bind(offset)
         .fetch_all(executor)
         .await
-        .map_err(ProjectFailure::storage("search tasks"))?;
-    Ok(rows.into_iter().map(TaskRow::into_view).collect())
+        .map_err(ProjectFailure::storage("search tasks"))
 }
 
 pub(super) async fn lock(tx: &mut Write, project: Uuid, id: Uuid) -> Result<(), ProjectFailure> {

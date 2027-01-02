@@ -131,7 +131,7 @@ impl Tracker {
 
     #[tool(
         meta = protection(),
-        description = "Search tasks across all visible projects in a space by title, description or task key (for example WEB-42).",
+        description = "Search tasks across all visible projects in a space by title, description, comments, or task key (for example WEB-42), ranked by relevance.",
         annotations(read_only_hint = true)
     )]
     async fn search_space_tasks(
@@ -237,7 +237,7 @@ impl Tracker {
 
     #[tool(
         meta = protection(),
-        description = "Find tasks in a project using text and optional filters. Returns summaries ordered by task number.",
+        description = "Find tasks in a project using text (title, description, comments, or task key) and optional filters. Ranked by relevance when query is supplied, otherwise ordered by task number.",
         annotations(read_only_hint = true)
     )]
     async fn search_tasks(
@@ -248,26 +248,11 @@ impl Tracker {
         let parent_id = self
             .parent(access, &input.project_key, input.parent_task_key.as_deref())
             .await?;
-        let filter = TaskSearch {
-            query: input.query,
-            assignee_id: input.assignee_id,
-            is_complete: input.is_complete,
-            board_id: input.board_id,
-            column_id: input.column_id,
-            parent_id,
-            priority: input.priority,
-            label_id: input.label_id,
-            after_number: input.cursor.unwrap_or_default(),
-        };
-        let mut page = self.stores.tasks.search(access, filter).await?;
-        let limit = usize::from(SEARCH_PAGE_SIZE);
-        let more = page.len() > limit;
-        page.truncate(limit);
-        let next_cursor = page.last().filter(|_| more).map(|task| task.number);
-        Ok(Json(output::Page {
-            tasks: page.into_iter().map(Into::into).collect(),
-            next_cursor,
-        }))
+        let cursor = input.cursor.unwrap_or_default();
+        let filter = build_search_filter(&input, parent_id, cursor);
+        let pagination = search_cursor_mode(&filter, cursor);
+        let page = self.stores.tasks.search(access, filter).await?;
+        Ok(Json(paginate_search(page, pagination)))
     }
 
     #[tool(
@@ -350,6 +335,60 @@ fn schemes(scopes: &[&str]) -> MetaObject {
         json!([{"type":"oauth2","scopes":scopes}]),
     );
     meta
+}
+
+#[derive(Clone, Copy)]
+enum SearchCursorMode {
+    ByTaskNumber,
+    RankedOffset(u64),
+}
+
+fn build_search_filter(input: &input::Search, parent_id: Option<Uuid>, cursor: u64) -> TaskSearch {
+    let query = input
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    TaskSearch {
+        query,
+        assignee_id: input.assignee_id,
+        is_complete: input.is_complete,
+        board_id: input.board_id,
+        column_id: input.column_id,
+        parent_id,
+        priority: input.priority,
+        label_id: input.label_id,
+        after_number: cursor,
+    }
+}
+
+const fn search_cursor_mode(filter: &TaskSearch, cursor: u64) -> SearchCursorMode {
+    if filter.query.is_some() {
+        SearchCursorMode::RankedOffset(cursor)
+    } else {
+        SearchCursorMode::ByTaskNumber
+    }
+}
+
+fn paginate_search(mut page: Vec<TaskView>, pagination: SearchCursorMode) -> output::Page {
+    let limit = usize::from(SEARCH_PAGE_SIZE);
+    let has_more = page.len() > limit;
+    page.truncate(limit);
+    let next_cursor = if has_more {
+        match pagination {
+            SearchCursorMode::ByTaskNumber => page.last().map(|task| task.number),
+            SearchCursorMode::RankedOffset(offset) => {
+                Some(offset.saturating_add(u64::from(SEARCH_PAGE_SIZE)))
+            }
+        }
+    } else {
+        None
+    };
+    output::Page {
+        tasks: page.into_iter().map(Into::into).collect(),
+        next_cursor,
+    }
 }
 
 fn parent_error(failure: ProjectFailure) -> Problem {

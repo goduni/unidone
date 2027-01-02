@@ -1,15 +1,91 @@
-WITH board_tasks AS (
+WITH query_terms AS (
+    SELECT
+        plainto_tsquery('russian', $3)
+        || plainto_tsquery('english', $3)
+        || CASE
+               WHEN $8::text <> '' AND $9::text <> '' THEN
+                   plainto_tsquery('russian', $8::text) && plainto_tsquery('english', $9::text)
+               ELSE ''::tsquery
+           END AS tsq
+),
+candidates AS (
+    SELECT t.id
+    FROM tasks t
+    WHERE $3 = ''
+      AND t.project_id = $1
+      AND t.board_id = $2
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    JOIN projects p ON p.id = t.project_id
+    WHERE $3 <> ''
+      AND $5::text IS NOT NULL
+      AND $6::numeric IS NOT NULL
+      AND t.project_id = $1
+      AND t.board_id = $2
+      AND p.key = $5::text
+      AND t.number = $6::numeric
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    JOIN projects p ON p.id = t.project_id
+    WHERE $3 <> ''
+      AND $5::text IS NOT NULL
+      AND $7::text IS NOT NULL
+      AND t.project_id = $1
+      AND t.board_id = $2
+      AND p.key = $5::text
+      AND ($7::text = '%' OR t.number::text LIKE $7::text)
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    WHERE $3 <> ''
+      AND $10::numeric IS NOT NULL
+      AND t.project_id = $1
+      AND t.board_id = $2
+      AND t.number = $10::numeric
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    WHERE $3 <> ''
+      AND t.project_id = $1
+      AND t.board_id = $2
+      AND (
+          t.search_vector @@ (SELECT tsq FROM query_terms)
+          OR lower(t.title) LIKE $4 ESCAPE '\'
+          OR (t.description IS NOT NULL AND lower(t.description) LIKE $4 ESCAPE '\')
+      )
+
+    UNION
+
+    SELECT tc.task_id AS id
+    FROM task_comments tc
+    JOIN tasks t ON t.id = tc.task_id
+    WHERE $3 <> ''
+      AND t.project_id = $1
+      AND t.board_id = $2
+      AND (
+          tc.search_vector @@ (SELECT tsq FROM query_terms)
+          OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $4 ESCAPE '\')
+      )
+),
+board_tasks AS (
     SELECT t.id, t.title, p.key || '-' || t.number AS reference, t.number, t.board_id,
            t.column_id, t.position, t.priority, t.parent_id, t.assignee_id, t.due_at, c.is_complete
-    FROM tasks t
+    FROM candidates cand
+    JOIN tasks t ON t.id = cand.id
     JOIN projects p ON p.id = t.project_id
     JOIN board_columns c ON c.id = t.column_id
     WHERE t.project_id = $1
       AND t.board_id = $2
-      AND ($3 = ''
-           OR lower(t.title) LIKE $4 ESCAPE '\'
-           OR lower(COALESCE(t.description, '')) LIKE $4 ESCAPE '\'
-           OR lower(p.key || '-' || t.number) LIKE $4 ESCAPE '\')
 ),
 comment_counts AS (
     SELECT tc.task_id, count(*)::bigint AS total

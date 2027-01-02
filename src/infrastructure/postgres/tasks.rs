@@ -1,6 +1,7 @@
 mod bulk;
 mod order;
 mod read;
+mod search;
 mod write;
 
 use super::activity;
@@ -75,12 +76,11 @@ impl TaskStore for PgTasks {
         if !exists {
             return Err(ProjectFailure::BoardUnavailable);
         }
-        let pattern = read::like_pattern(query);
-        sqlx::query_as(include_str!("tasks/board.sql"))
+        let statement = sqlx::query_as(include_str!("tasks/board.sql"))
             .bind(access.project)
-            .bind(board)
-            .bind(query)
-            .bind(pattern)
+            .bind(board);
+        search::ParsedSearch::parse(query)
+            .bind_to(statement)
             .fetch_all(&self.pool)
             .await
             .map_err(ProjectFailure::storage("list board tasks with covers"))
@@ -91,13 +91,14 @@ impl TaskStore for PgTasks {
         search: HitSearch,
     ) -> Result<Vec<SearchHit>, ProjectFailure> {
         access::verify_in_space(&self.pool, access).await?;
-        let pattern = read::like_pattern(&search.query);
-        sqlx::query_as(include_str!("tasks/search_hits.sql"))
-            .bind(access.space)
-            .bind(access.actor)
-            .bind(search.project)
-            .bind(search.query)
-            .bind(pattern)
+        let parsed = search::ParsedSearch::parse(&search.query);
+        parsed
+            .bind_to(
+                sqlx::query_as(include_str!("tasks/search_hits.sql"))
+                    .bind(access.space)
+                    .bind(access.actor)
+                    .bind(search.project),
+            )
             .bind(i64::from(search.limit))
             .bind(i64::from(search.offset))
             .fetch_all(&self.pool)
