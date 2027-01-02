@@ -1,5 +1,5 @@
 use super::error::AuthError;
-use crate::{User, domain::locale::Locale};
+use crate::{User, application::field::Field, domain::locale::Locale};
 use uuid::Uuid;
 
 #[derive(serde::Serialize, schemars::JsonSchema)]
@@ -47,8 +47,15 @@ pub(crate) struct AccountSummary {
     pub name: String,
     pub login: String,
     pub avatar_url: Option<String>,
+    pub email: Option<String>,
     pub locale: Locale,
     pub is_admin: bool,
+}
+
+pub(crate) struct ProfileUpdate<'text> {
+    pub name: Option<&'text str>,
+    pub locale: Option<Locale>,
+    pub email: Field<Option<String>>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
@@ -105,6 +112,7 @@ impl AccountSummary {
             name: user.profile().name.clone(),
             login: user.profile().login.clone(),
             avatar_url: user.profile().avatar_url.clone(),
+            email: user.profile().email.clone(),
             locale,
             is_admin: matches!(role, AccountRole::Admin),
         }

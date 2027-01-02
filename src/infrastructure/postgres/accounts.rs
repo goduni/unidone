@@ -8,13 +8,15 @@ use crate::{
     User,
     application::{
         auth::{
-            AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, AuthError,
-            AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken, IssuedInvite,
-            IssuedServiceAccount, LoginAvailability, PasswordResetCandidate, PasswordResetPreview,
-            PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount, SessionRefresh,
-            SessionTtl, TokenActor, ValidatedInvite, ValidatedServiceAccount,
+            AcceptedInvite, AccountRole, AccountSummary, Accounts, ActiveSession, ActorProfile,
+            AuthError, AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken,
+            IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetCandidate,
+            PasswordResetPreview, PersonalToken, ProfileUpdate, RegistrationInvite,
+            RegistrationMode, ServiceAccount, SessionRefresh, SessionRevocation, SessionTtl,
+            TokenActor, ValidatedInvite, ValidatedServiceAccount,
         },
         events::LiveHub,
+        field::Field,
         shutdown::Shutdown,
     },
     domain::locale::Locale,
@@ -28,18 +30,29 @@ use sqlx::{
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+const UPDATE_PROFILE: &str = "UPDATE users
+    SET name = COALESCE($2, name),
+        locale = COALESCE($3, locale),
+        email = CASE WHEN $4 THEN $5 ELSE email END,
+        email_verified_at = CASE WHEN $4 AND email IS DISTINCT FROM $5 THEN NULL ELSE email_verified_at END,
+        updated_at = now()
+    WHERE id = $1 AND is_active
+    RETURNING id, name, login, avatar_url, email, locale, is_admin";
+
 const START_SESSION: &str = "WITH active_account AS (
     UPDATE users
     SET last_seen_at = greatest(last_seen_at, created_at, statement_timestamp()),
         updated_at = greatest(updated_at, created_at, statement_timestamp())
     WHERE id = $1 AND is_active AND NOT is_bot AND password_hash = $2
-    RETURNING id, name, login, avatar_url, locale, is_admin
+    RETURNING id, name, login, avatar_url, email, locale, is_admin
 ), new_session AS (
-    INSERT INTO sessions (user_id, token_hash, expires_at)
-    SELECT id, $3, statement_timestamp() + make_interval(secs => $4) FROM active_account
+    INSERT INTO sessions (user_id, token_hash, expires_at, created_at, last_seen_at, user_agent)
+    SELECT id, $3, statement_timestamp() + make_interval(secs => $4),
+           statement_timestamp(), statement_timestamp(), $5
+    FROM active_account
     RETURNING user_id
 )
-SELECT a.id, a.name, a.login, a.avatar_url, a.locale, a.is_admin
+SELECT a.id, a.name, a.login, a.avatar_url, a.email, a.locale, a.is_admin
 FROM active_account a JOIN new_session s ON s.user_id = a.id";
 
 impl FromRow<'_, PgRow> for AccountSummary {
@@ -50,6 +63,7 @@ impl FromRow<'_, PgRow> for AccountSummary {
             name: row.try_get("name")?,
             login: row.try_get("login")?,
             avatar_url: row.try_get("avatar_url")?,
+            email: row.try_get("email")?,
             locale: Locale::from_db(&locale_raw),
             is_admin: row.try_get("is_admin")?,
         })
@@ -98,7 +112,8 @@ fn profile_error(operation: &'static str, error: sqlx::Error) -> AuthError {
         return AuthError::internal(operation)(error);
     };
     match (db.code().as_deref(), db.constraint()) {
-        (Some("23505"), Some("users_login_key" | "users_email_unique")) => AuthError::Conflict,
+        (Some("23505"), Some("users_login_key")) => AuthError::Conflict,
+        (Some("23505"), Some("users_email_unique")) => AuthError::EmailTaken,
         (Some("22021" | "54000"), _) => AuthError::InvalidText(Box::new(error)),
         _ => AuthError::internal(operation)(error),
     }
@@ -247,20 +262,22 @@ impl Accounts for PgAccounts {
     async fn update_profile(
         &self,
         user: Uuid,
-        name: Option<&str>,
-        locale: Option<Locale>,
+        update: ProfileUpdate<'_>,
     ) -> Result<AccountSummary, AuthError> {
-        sqlx::query_as(
-            "UPDATE users SET name=COALESCE($2, name), locale=COALESCE($3, locale), updated_at=now()
-             WHERE id=$1 AND is_active RETURNING id,name,login,avatar_url,locale,is_admin",
-        )
-        .bind(user)
-        .bind(name)
-        .bind(locale.map(Locale::as_str))
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| profile_error("update profile", error))?
-        .ok_or(AuthError::Unauthorized)
+        let (change_email, next_email) = match update.email {
+            Field::Keep => (false, None),
+            Field::Set(address) => (true, address),
+        };
+        sqlx::query_as(UPDATE_PROFILE)
+            .bind(user)
+            .bind(update.name)
+            .bind(update.locale.map(Locale::as_str))
+            .bind(change_email)
+            .bind(next_email)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| profile_error("update profile", error))?
+            .ok_or(AuthError::Unauthorized)
     }
 
     async fn replace_password(
@@ -342,6 +359,7 @@ impl Accounts for PgAccounts {
         &self,
         user: &User,
         ttl: SessionTtl,
+        user_agent: Option<&str>,
     ) -> Result<(AccountSummary, String), AuthError> {
         let mut secret = [0_u8; 32];
         getrandom::fill(&mut secret).map_err(AuthError::internal("generate session token"))?;
@@ -351,6 +369,7 @@ impl Accounts for PgAccounts {
             .bind(user.password_hash())
             .bind(Sha256::digest(token.as_bytes()).as_slice())
             .bind(f64::from(ttl.seconds_u32()))
+            .bind(user_agent)
             .fetch_optional(&self.pool)
             .await
             .map_err(AuthError::internal("start session"))?
@@ -383,6 +402,31 @@ impl Accounts for PgAccounts {
             .fetch_optional(&self.pool)
             .await
             .map_err(AuthError::internal("authenticate session"))
+    }
+
+    async fn list_sessions(
+        &self,
+        user: Uuid,
+        current_token: &str,
+    ) -> Result<Vec<ActiveSession>, AuthError> {
+        sessions::list(&self.pool, user, current_token).await
+    }
+
+    async fn revoke_other_sessions(
+        &self,
+        user: Uuid,
+        current_token: &str,
+    ) -> Result<(), AuthError> {
+        sessions::revoke_others(&self.pool, user, current_token).await
+    }
+
+    async fn revoke_session(
+        &self,
+        user: Uuid,
+        session_id: Uuid,
+        current_token: &str,
+    ) -> Result<SessionRevocation, AuthError> {
+        sessions::revoke_one(&self.pool, user, session_id, current_token).await
     }
 
     async fn actor_profile(&self, user: Uuid) -> Result<Option<ActorProfile>, AuthError> {

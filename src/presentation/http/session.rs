@@ -128,6 +128,11 @@ pub(in crate::presentation) fn locale_from_headers(headers: &HeaderMap) -> Local
     )
 }
 
+pub(in crate::presentation) fn user_agent_from_headers(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::USER_AGENT)?;
+    raw.to_str().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{COOKIE, clear_cookie, set_cookie};
@@ -135,13 +140,14 @@ mod tests {
         User, UserProfile,
         application::{
             auth::{
-                AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, Auth,
-                AuthError, AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken,
+                AcceptedInvite, AccountRole, AccountSummary, Accounts, ActiveSession, ActorProfile,
+                Auth, AuthError, AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken,
                 IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetCandidate,
-                PasswordResetPreview, Passwords, PersonalToken, RegistrationInvite,
-                RegistrationMode, ServiceAccount, SessionRefresh, SessionTtl, TokenActor,
-                ValidatedInvite, ValidatedServiceAccount,
+                PasswordResetPreview, Passwords, PersonalToken, ProfileUpdate, RegistrationInvite,
+                RegistrationMode, ServiceAccount, SessionRefresh, SessionRevocation, SessionTtl,
+                TokenActor, ValidatedInvite, ValidatedServiceAccount,
             },
+            field::Field,
             mailer::{EmailMessage, MailError, MailTransport, Mailer},
         },
         domain::locale::Locale,
@@ -159,6 +165,7 @@ mod tests {
     };
     use serde_json::{Value, json};
     use std::{
+        cmp::Reverse,
         collections::HashMap,
         sync::{Arc, Mutex, PoisonError},
         time::SystemTime,
@@ -168,6 +175,7 @@ mod tests {
     use uuid::Uuid;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const SECOND_TOKEN: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
     #[derive(Clone, Copy)]
     enum StoredSession {
@@ -176,9 +184,24 @@ mod tests {
         Expired,
     }
 
+    #[derive(Clone)]
+    struct StubSession {
+        id: Uuid,
+        user_id: Uuid,
+        status: StoredSession,
+        created_at: OffsetDateTime,
+        last_seen_at: OffsetDateTime,
+        expires_at: OffsetDateTime,
+        user_agent: Option<String>,
+    }
+
     struct StubState {
         user_id: Uuid,
-        sessions: HashMap<String, StoredSession>,
+        name: String,
+        email: Option<String>,
+        locale: Locale,
+        taken_emails: Vec<String>,
+        sessions: HashMap<String, StubSession>,
         observed_ttls: Vec<SessionTtl>,
         reset_tokens: HashMap<String, OffsetDateTime>,
         updated_password_hash: Option<String>,
@@ -187,10 +210,21 @@ mod tests {
     #[derive(Clone)]
     struct StubAccounts(Arc<Mutex<StubState>>);
 
+    #[derive(Clone, Copy)]
+    struct SessionSeed<'agent> {
+        user_id: Uuid,
+        user_agent: Option<&'agent str>,
+        status: StoredSession,
+    }
+
     impl StubAccounts {
         fn new() -> Self {
             Self(Arc::new(Mutex::new(StubState {
                 user_id: Uuid::new_v4(),
+                name: String::from("Alex"),
+                email: None,
+                locale: Locale::En,
+                taken_emails: vec![String::from("taken@example.org")],
                 sessions: HashMap::new(),
                 observed_ttls: Vec::new(),
                 reset_tokens: HashMap::new(),
@@ -199,8 +233,42 @@ mod tests {
         }
 
         fn set_session(&self, token: &str, status: StoredSession) {
+            let user_id = self.owner_id();
+            let _ = self.add_session(
+                token,
+                SessionSeed {
+                    user_id,
+                    user_agent: None,
+                    status,
+                },
+            );
+        }
+
+        fn owner_id(&self) -> Uuid {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .user_id
+        }
+
+        fn add_session(&self, token: &str, seed: SessionSeed<'_>) -> Uuid {
             let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = guard.sessions.insert(token.to_owned(), status);
+            let session_id = Uuid::new_v4();
+            let now = OffsetDateTime::now_utc();
+            let _ = guard.sessions.insert(
+                token.to_owned(),
+                StubSession {
+                    id: session_id,
+                    user_id: seed.user_id,
+                    status: seed.status,
+                    created_at: now,
+                    last_seen_at: now,
+                    expires_at: now.saturating_add(time::Duration::days(30)),
+                    user_agent: seed.user_agent.map(str::to_owned),
+                },
+            );
+            drop(guard);
+            session_id
         }
 
         fn has_session(&self, token: &str) -> bool {
@@ -208,10 +276,53 @@ mod tests {
             guard.sessions.contains_key(token)
         }
 
+        fn session_user_agent(&self, token: &str) -> Option<String> {
+            let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let agent = guard
+                .sessions
+                .get(token)
+                .and_then(|record| record.user_agent.clone());
+            drop(guard);
+            agent
+        }
+
         fn observed_ttls(&self) -> Vec<SessionTtl> {
             let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             guard.observed_ttls.clone()
         }
+    }
+
+    fn is_taken_email(state: &StubState, email: &Field<Option<String>>) -> bool {
+        let Field::Set(Some(address)) = email else {
+            return false;
+        };
+        state
+            .taken_emails
+            .iter()
+            .any(|taken| taken.eq_ignore_ascii_case(address))
+    }
+
+    fn apply_stub_profile_update(
+        state: &mut StubState,
+        user: Uuid,
+        update: ProfileUpdate<'_>,
+    ) -> Result<AccountSummary, AuthError> {
+        if state.user_id != user {
+            return Err(AuthError::Unauthorized);
+        }
+        if is_taken_email(state, &update.email) {
+            return Err(AuthError::EmailTaken);
+        }
+        if let Some(name) = update.name {
+            state.name = name.to_owned();
+        }
+        if let Some(locale) = update.locale {
+            state.locale = locale;
+        }
+        if let Field::Set(email) = update.email {
+            state.email = email;
+        }
+        Ok(summary_from_state(state))
     }
 
     fn stub_user(user_id: Uuid) -> User {
@@ -234,13 +345,14 @@ mod tests {
         )
     }
 
-    fn summary_for_id(user_id: Uuid) -> AccountSummary {
+    fn summary_from_state(state: &StubState) -> AccountSummary {
         AccountSummary {
-            id: user_id,
-            name: String::from("Alex"),
+            id: state.user_id,
+            name: state.name.clone(),
             login: String::from("alex"),
             avatar_url: None,
-            locale: Locale::En,
+            email: state.email.clone(),
+            locale: state.locale,
             is_admin: false,
         }
     }
@@ -381,11 +493,13 @@ mod tests {
         }
         async fn update_profile(
             &self,
-            _user: Uuid,
-            _name: Option<&str>,
-            _locale: Option<Locale>,
+            user: Uuid,
+            update: ProfileUpdate<'_>,
         ) -> Result<AccountSummary, AuthError> {
-            Err(AuthError::Unauthorized)
+            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let updated = apply_stub_profile_update(&mut guard, user, update);
+            drop(guard);
+            updated
         }
         async fn replace_password(
             &self,
@@ -419,15 +533,27 @@ mod tests {
             &self,
             user: &User,
             ttl: SessionTtl,
+            user_agent: Option<&str>,
         ) -> Result<(AccountSummary, String), AuthError> {
-            {
-                let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-                guard.observed_ttls.push(ttl);
-                let _ = guard
-                    .sessions
-                    .insert(TOKEN.to_owned(), StoredSession::Fresh);
-            }
-            Ok((summary_for_id(user.id()), TOKEN.to_owned()))
+            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.observed_ttls.push(ttl);
+            let now = OffsetDateTime::now_utc();
+            let _ = guard.sessions.insert(
+                TOKEN.to_owned(),
+                StubSession {
+                    id: Uuid::new_v4(),
+                    user_id: user.id(),
+                    status: StoredSession::Fresh,
+                    created_at: now,
+                    last_seen_at: now,
+                    expires_at: now
+                        .saturating_add(time::Duration::seconds(i64::from(ttl.seconds_u32()))),
+                    user_agent: user_agent.map(str::to_owned),
+                },
+            );
+            let summary = summary_from_state(&guard);
+            drop(guard);
+            Ok((summary, TOKEN.to_owned()))
         }
         async fn end_session(&self, token: &str, _endpoints: &[String]) -> Result<(), AuthError> {
             let _ = self
@@ -449,23 +575,83 @@ mod tests {
             drop(guard);
             Ok(session)
         }
+        async fn list_sessions(
+            &self,
+            user: Uuid,
+            current_token: &str,
+        ) -> Result<Vec<ActiveSession>, AuthError> {
+            let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut sessions: Vec<ActiveSession> = guard
+                .sessions
+                .iter()
+                .filter(|(_, record)| {
+                    record.user_id == user && !matches!(record.status, StoredSession::Expired)
+                })
+                .map(|(token, record)| ActiveSession {
+                    id: record.id,
+                    created_at: record.created_at,
+                    last_seen_at: record.last_seen_at,
+                    expires_at: record.expires_at,
+                    user_agent: record.user_agent.clone(),
+                    is_current: token == current_token,
+                })
+                .collect();
+            sessions.sort_by_key(|session| Reverse(session.is_current));
+            drop(guard);
+            Ok(sessions)
+        }
+        async fn revoke_other_sessions(
+            &self,
+            user: Uuid,
+            current_token: &str,
+        ) -> Result<(), AuthError> {
+            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            guard
+                .sessions
+                .retain(|token, record| record.user_id != user || token == current_token);
+            drop(guard);
+            Ok(())
+        }
+        async fn revoke_session(
+            &self,
+            user: Uuid,
+            session_id: Uuid,
+            current_token: &str,
+        ) -> Result<SessionRevocation, AuthError> {
+            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let target = guard
+                .sessions
+                .iter()
+                .find(|(_, record)| record.user_id == user && record.id == session_id)
+                .map(|(token, _)| token.clone());
+            let outcome = target.map_or(SessionRevocation::OtherOrMissing, |token| {
+                let _ = guard.sessions.remove(&token);
+                if token == current_token {
+                    SessionRevocation::Current
+                } else {
+                    SessionRevocation::OtherOrMissing
+                }
+            });
+            drop(guard);
+            Ok(outcome)
+        }
         async fn actor_profile(&self, _user: Uuid) -> Result<Option<ActorProfile>, AuthError> {
             Ok(None)
         }
     }
 
     fn resolve_stub_session(state: &mut StubState, token: &str) -> Option<AuthenticatedSession> {
-        let status = state.sessions.get(token).copied()?;
-        let account = summary_for_id(state.user_id);
+        let status = state.sessions.get(token)?.status;
+        let account = summary_from_state(state);
         match status {
             StoredSession::Fresh => Some(AuthenticatedSession {
                 account,
                 refresh: SessionRefresh::Unchanged,
             }),
             StoredSession::NeedsRefresh => {
-                let _ = state
-                    .sessions
-                    .insert(token.to_owned(), StoredSession::Fresh);
+                if let Some(record) = state.sessions.get_mut(token) {
+                    record.status = StoredSession::Fresh;
+                }
                 Some(AuthenticatedSession {
                     account,
                     refresh: SessionRefresh::Extended,
@@ -803,5 +989,176 @@ mod tests {
             request_reset(&api, "alex@example.org").await,
             StatusCode::TOO_MANY_REQUESTS
         );
+    }
+
+    async fn patch_profile(api: &Router, payload: &Value) -> Response {
+        send(
+            api,
+            Request::patch("/api/auth/profile")
+                .header(header::COOKIE, format!("{COOKIE}={TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(payload.to_string()))
+                .expect("profile patch request"),
+        )
+        .await
+    }
+
+    async fn session_request(api: &Router, method: &str, path: &str, token: &str) -> Response {
+        send(
+            api,
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::COOKIE, format!("{COOKIE}={token}"))
+                .body(Body::empty())
+                .expect("session management request"),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn profile_email_update_validates_conflicts_and_clears() {
+        let (api, store) = test_router(SessionTtl::default());
+        store.set_session(TOKEN, StoredSession::Fresh);
+        assert_eq!(
+            read_json(get_session(&api, None).await).await["email"],
+            Value::Null
+        );
+        let empty = patch_profile(&api, &json!({})).await;
+        assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(read_json(empty).await["code"], json!("invalid_profile"));
+        let invalid = patch_profile(&api, &json!({"email": "not-an-email"})).await;
+        assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(read_json(invalid).await["code"], json!("invalid_email"));
+        let taken = patch_profile(&api, &json!({"email": "TAKEN@example.org"})).await;
+        assert_eq!(taken.status(), StatusCode::CONFLICT);
+        assert_eq!(read_json(taken).await["code"], json!("email_taken"));
+    }
+
+    #[tokio::test]
+    async fn profile_email_sets_preserves_and_clears_via_null_or_blank() {
+        let (api, store) = test_router(SessionTtl::default());
+        store.set_session(TOKEN, StoredSession::Fresh);
+        let saved = patch_profile(&api, &json!({"email": "  alex@example.org  "})).await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(read_json(saved).await["email"], json!("alex@example.org"));
+        let renamed = patch_profile(&api, &json!({"name": "Alexander"})).await;
+        assert_eq!(renamed.status(), StatusCode::OK);
+        let renamed_body = read_json(renamed).await;
+        assert_eq!(renamed_body["name"], json!("Alexander"));
+        assert_eq!(renamed_body["email"], json!("alex@example.org"));
+        let cleared = patch_profile(&api, &json!({"email": null})).await;
+        assert_eq!(cleared.status(), StatusCode::OK);
+        assert_eq!(read_json(cleared).await["email"], Value::Null);
+        let set_again = patch_profile(&api, &json!({"email": "alex2@example.org"})).await;
+        assert_eq!(set_again.status(), StatusCode::OK);
+        let blank_cleared = patch_profile(&api, &json!({"email": "   "})).await;
+        assert_eq!(blank_cleared.status(), StatusCode::OK);
+        assert_eq!(read_json(blank_cleared).await["email"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn login_records_sanitized_user_agent() {
+        let (api, store) = test_router(SessionTtl::default());
+        let request = Request::post("/api/auth/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(
+                header::USER_AGENT,
+                "  Mozilla/5.0\t(Macintosh; Intel Mac OS X)  Chrome/130.0  ",
+            )
+            .body(Body::from(r#"{"login":"alex","password":"correct-pass"}"#))
+            .expect("login request");
+        let response = send(&api, request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            store.session_user_agent(TOKEN).as_deref(),
+            Some("Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/130.0")
+        );
+    }
+
+    const EXPIRED_TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const FOREIGN_TOKEN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn seed_owner_session(store: &StubAccounts, token: &str, agent: Option<&str>) -> Uuid {
+        let owner = store.owner_id();
+        store.add_session(
+            token,
+            SessionSeed {
+                user_id: owner,
+                user_agent: agent,
+                status: StoredSession::Fresh,
+            },
+        )
+    }
+
+    fn seed_multi_device_sessions(store: &StubAccounts) -> (Uuid, Uuid, Uuid) {
+        let current = seed_owner_session(store, TOKEN, Some("Mozilla/5.0 Chrome/130"));
+        let other = seed_owner_session(store, SECOND_TOKEN, Some("Mozilla/5.0 Firefox/131"));
+        let _ = store.add_session(
+            EXPIRED_TOKEN,
+            SessionSeed {
+                user_id: store.owner_id(),
+                user_agent: Some("Expired/1.0"),
+                status: StoredSession::Expired,
+            },
+        );
+        let foreign = store.add_session(
+            FOREIGN_TOKEN,
+            SessionSeed {
+                user_id: Uuid::new_v4(),
+                user_agent: Some("Foreign/1.0"),
+                status: StoredSession::Fresh,
+            },
+        );
+        (current, other, foreign)
+    }
+
+    #[tokio::test]
+    async fn active_sessions_lists_only_own_live_sessions_and_isolates_revocation() {
+        let (api, store) = test_router(SessionTtl::default());
+        let (current_id, other_id, foreign_id) = seed_multi_device_sessions(&store);
+        let listed = session_request(&api, "GET", "/api/auth/sessions", TOKEN).await;
+        assert_eq!(listed.status(), StatusCode::OK);
+        let sessions = read_json(listed).await;
+        let rows = sessions.as_array().expect("sessions array");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], json!(current_id));
+        assert_eq!(rows[0]["is_current"], json!(true));
+        assert_eq!(rows[1]["id"], json!(other_id));
+        assert_eq!(rows[1]["is_current"], json!(false));
+        assert!(rows[0].get("token_hash").is_none());
+        let path = format!("/api/auth/sessions/{foreign_id}");
+        let foreign_del = session_request(&api, "DELETE", &path, TOKEN).await;
+        assert_eq!(foreign_del.status(), StatusCode::NO_CONTENT);
+        assert!(store.has_session(FOREIGN_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn revoking_single_and_all_other_sessions_preserves_current() {
+        let (api, store) = test_router(SessionTtl::default());
+        let (_current_id, other_id, _foreign_id) = seed_multi_device_sessions(&store);
+        let path = format!("/api/auth/sessions/{other_id}");
+        let single = session_request(&api, "DELETE", &path, TOKEN).await;
+        assert_eq!(single.status(), StatusCode::NO_CONTENT);
+        assert!(cookie_header(&single).is_none());
+        let revoked = session_request(&api, "GET", "/api/auth/session", SECOND_TOKEN).await;
+        assert_eq!(revoked.status(), StatusCode::UNAUTHORIZED);
+        let _ = seed_owner_session(&store, SECOND_TOKEN, None);
+        let revoke_others = session_request(&api, "DELETE", "/api/auth/sessions", TOKEN).await;
+        assert_eq!(revoke_others.status(), StatusCode::NO_CONTENT);
+        assert!(cookie_header(&revoke_others).is_none());
+        assert!(!store.has_session(SECOND_TOKEN));
+        assert!(store.has_session(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn revoking_current_session_clears_cookie_and_invalidates_token() {
+        let (api, store) = test_router(SessionTtl::default());
+        let (current_id, _other_id, _foreign_id) = seed_multi_device_sessions(&store);
+        let path = format!("/api/auth/sessions/{current_id}");
+        let revoke_self = session_request(&api, "DELETE", &path, TOKEN).await;
+        assert_eq!(revoke_self.status(), StatusCode::NO_CONTENT);
+        assert_cookie_flags(&cookie_header(&revoke_self).expect("cleared cookie"), 0);
+        assert!(!store.has_session(TOKEN));
     }
 }

@@ -7,13 +7,24 @@ import { useState } from "react";
 import { ActionForm } from "../../shared/forms";
 import { useTr } from "../../shared/i18n";
 import { useRead, Result } from "../../shared/read";
-import { Password, Profile, type ProfileProps } from "./profile";
+import {
+  Password,
+  Profile,
+  ActiveSessions,
+  type ProfileProps,
+} from "./profile";
 import { connections, listTokens, accountRequest } from "./account-api";
 import { Invites } from "./invites";
 import { NotificationChannels } from "./channels";
 import { ServiceAccounts } from "./bots";
 import { TokenDialog } from "./token-dialog";
-export { connections, issueToken } from "./account-api";
+export {
+  connections,
+  issueToken,
+  listSessions,
+  revokeOtherSessions,
+  revokeSession,
+} from "./account-api";
 export {
   AcceptInviteDialog,
   Invites,
@@ -104,6 +115,7 @@ export function Connections({
         <div className="profile-column">
           <Profile {...props} />
           <Password account={account} />
+          <ActiveSessions account={account} />
           <BrowserPush account={account} />
           <NotificationChannels account={account} />
           <ActionForm

@@ -14,6 +14,10 @@ pub(crate) enum AuthError {
     InvalidAvatar,
     #[error("profile contains unsupported text or an oversized identifier")]
     InvalidText(#[source] Box<dyn Error + Send + Sync>),
+    #[error("Enter a valid email address.")]
+    InvalidEmail,
+    #[error("This email address is already in use.")]
+    EmailTaken,
     #[error("login or email already in use")]
     Conflict,
     #[error("invalid credentials")]

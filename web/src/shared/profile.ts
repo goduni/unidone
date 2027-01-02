@@ -16,12 +16,15 @@ export function projectMemberPath(project: string, userId: string) {
 const optionalLocale = (value: unknown): Locale => parseLocale(value) ?? "ru";
 const optionalBool = (value: unknown) =>
   value === undefined ? false : bool(value);
+const optionalEmail = (value: unknown) =>
+  value === undefined ? null : nullable(str)(value);
 
 export const accountProfile = object({
   id: str,
   name: str,
   login: str,
   avatar_url: avatarUrl,
+  email: optionalEmail,
   locale: optionalLocale,
   is_admin: optionalBool,
 });

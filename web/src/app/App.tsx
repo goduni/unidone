@@ -102,6 +102,7 @@ export function App() {
           login={user.login}
           changed={changed}
           name={user.name}
+          email={user.email}
           avatarUrl={user.avatar_url}
           actorId={user.id}
           isAdmin={user.is_admin}
@@ -114,6 +115,7 @@ function Workspace({
   login,
   changed,
   name,
+  email,
   avatarUrl,
   actorId,
   isAdmin,
@@ -121,6 +123,7 @@ function Workspace({
   login: string;
   changed: () => void;
   name: string;
+  email: string | null;
   avatarUrl: string | null;
   actorId: string;
   isAdmin: boolean;
@@ -465,6 +468,7 @@ function Workspace({
               account={actorId}
               name={name}
               login={login}
+              email={email}
               avatarUrl={avatarUrl}
               changed={changed}
             />

@@ -111,6 +111,16 @@ function problemByCode(code: string): string | null {
         "Аккаунт с таким логином или email уже существует.",
         "An account with this login or email already exists.",
       );
+    case "email_taken":
+      return tr(
+        "Этот email уже используется другим аккаунтом.",
+        "This email address is already in use by another account.",
+      );
+    case "invalid_email":
+      return tr(
+        "Введите корректный адрес электронной почты.",
+        "Enter a valid email address.",
+      );
     case "invalid_admin_input":
       return tr(
         "Проверьте корректность введённых значений.",

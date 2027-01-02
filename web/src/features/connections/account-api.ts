@@ -46,6 +46,15 @@ const connection = object({
 });
 export type OAuthConnection = ReturnType<typeof connection>;
 const token = object({ id, name: str, created_at: timestamp });
+const activeSession = object({
+  id,
+  created_at: timestamp,
+  last_seen_at: timestamp,
+  expires_at: timestamp,
+  user_agent: nullable(str),
+  is_current: bool,
+});
+export type ActiveSession = ReturnType<typeof activeSession>;
 
 const inviteProject = object({
   project_id: id,
@@ -122,6 +131,19 @@ export const issueToken = (account: string, name: string) =>
 
 export const listTokens = (account: string, signal: AbortSignal) =>
   accountRequest(account, "tokens", "GET", signal).then(list(token));
+
+export const listSessions = (account: string, signal: AbortSignal) =>
+  accountRequest(account, "sessions", "GET", signal).then(list(activeSession));
+
+export const revokeOtherSessions = (account: string) =>
+  accountRequest(account, "sessions", "DELETE");
+
+export const revokeSession = (account: string, sessionId: string) =>
+  accountRequest(
+    account,
+    "sessions/" + encodeURIComponent(sessionId),
+    "DELETE",
+  );
 
 export async function listInvites(
   account: string,
