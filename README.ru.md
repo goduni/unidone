@@ -42,7 +42,7 @@
 | | Что даёт Unidone |
 | --- | --- |
 | **Честный MIT без платных ограничений** | Весь код открыт под лицензией [MIT](LICENSE): без Pro-тарифа, лимитов на участников и скрытых ограничений AGPL. |
-| **Лёгкий стек из 3 контейнеров** | Готовые Docker-образы (`linux/amd64`): PostgreSQL 19, сервер на Rust и веб-контейнер React 19 + Caddy с автоматическим HTTPS. Без Redis, RabbitMQ и Elasticsearch. |
+| **Лёгкий стек из 3 контейнеров** | Готовые Docker-образы (`linux/amd64` и `linux/arm64`): PostgreSQL 19, сервер на Rust и веб-контейнер React 19 + Caddy с автоматическим HTTPS. Без Redis, RabbitMQ и Elasticsearch. |
 | **Встроенный MCP для ИИ-агентов** | Claude, Codex, Cursor и ChatGPT подключаются к доскам напрямую по OAuth 2.1 или по именным Bearer-токенам: под вашим аккаунтом или под отдельными аккаунтами командных ИИ-агентов. |
 | **Уведомления и два языка из коробки** | Входящие, личные напоминания, браузерный Web Push / PWA, Telegram-уведомления, русский и английский интерфейсы сразу после установки. |
 
@@ -74,7 +74,7 @@
 
 ## Быстрый запуск
 
-Понадобится сервер (`linux/amd64`) с **Docker** и **Compose v2**, свободные порты `80` и `443` и приватный S3-бакет для файлов и аватаров (Cloudflare R2, AWS S3, MinIO или любой S3-совместимый сервис).
+Понадобится сервер (`linux/amd64` или `linux/arm64`) с **Docker** и **Compose v2**, свободные порты `80` и `443` и приватный S3-бакет для файлов и аватаров (Cloudflare R2, AWS S3, MinIO или любой S3-совместимый сервис).
 
 ### 1. Скачайте конфиги и сгенерируйте пароли базы
 
@@ -119,10 +119,10 @@ docker compose pull && docker compose up -d --wait
 ```
 
 <details>
-<summary>Дополнительно: локальный HTTPS и сборка из исходников (включая ARM64)</summary>
+<summary>Дополнительно: локальный HTTPS и сборка из исходников</summary>
 
 - **Локальный HTTPS.** На `UNIDONE_HOST=localhost` Caddy выпускает локальный сертификат. Скопируйте корневой сертификат командой `docker compose cp web:/data/caddy/pki/authorities/local/root.crt ./unidone-local-ca.crt` и добавьте его в доверенные на устройстве.
-- **Сборка из исходников (в т. ч. ARM64 / Apple Silicon).** В корне репозитория выполните `docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait`.
+- **Сборка из исходников.** В корне репозитория выполните `docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait`.
 
 </details>
 
@@ -167,7 +167,7 @@ sqlx migrate run --database-url "$AUTH_TEST_DATABASE_URL"
 cargo nextest run --locked --workspace --all-features --run-ignored ignored-only --test-threads 2
 ```
 
-Релизные архивы (`unidone-linux-x86_64.tar.gz`, `unidone-web.tar.gz`, `SHA256SUMS`) собираются по тегам `v*` и проксируются с одного HTTPS-домена (`/health`, `/ready`, `/api`, `/mcp`, `/oauth`, `/.well-known` уходят в Rust, остальное на `index.html`).
+Релизные архивы (`unidone-linux-x86_64.tar.gz`, `unidone-linux-arm64.tar.gz`, `unidone-web.tar.gz`, `SHA256SUMS`) собираются по тегам `v*` и проксируются с одного HTTPS-домена (`/health`, `/ready`, `/api`, `/mcp`, `/oauth`, `/.well-known` уходят в Rust, остальное на `index.html`).
 
 </details>
 

@@ -38,6 +38,7 @@ node_modules/
 
 # Archives produced or downloaded by the release workflow
 unidone-linux-x86_64.tar.gz
+unidone-linux-arm64.tar.gz
 unidone-web.tar.gz
 /SHA256SUMS
 /release/SHA256SUMS
