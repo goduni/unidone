@@ -41,6 +41,7 @@ import {
 import { Result, useRead } from "../../shared/read";
 import type { ReactNode } from "react";
 import { ColumnDraft, CreateTask, EmptyBoardSetup } from "./create";
+import { QuickAddTask } from "./quick-add";
 import {
   boardTask,
   member,
@@ -173,7 +174,12 @@ export function BoardTasks({
   const [panel, setPanel] = useState<"create" | "filters" | "display" | null>(
       null,
     ),
-    [newColumn, setColumn] = useState<string>();
+    [newColumn, setColumn] = useState<string>(),
+    [newTitle, setNewTitle] = useState("");
+  const [quickAdd, setQuickAdd] = useState<{
+    board: string;
+    column: string;
+  } | null>(null);
   const [settingsColumn, setSettingsColumn] = useState<{
     board: string;
     id: string;
@@ -335,14 +341,18 @@ export function BoardTasks({
       deadline: false,
     }));
   };
-  const openCreate = (column?: string) => {
+  const openCreate = (column?: string, title = "") => {
     setColumn(column);
+    setNewTitle(title);
+    setQuickAdd(null);
     setPanel("create");
   };
   const boardView = view === "board",
     calendarView = view === "calendar",
     listView = view === "list",
     selectable = listView && writable,
+    activeQuickAddColumn =
+      boardView && writable && quickAdd?.board === id ? quickAdd.column : null,
     projectLinkLabel = projectAdmin
       ? tr("Управление проектом", "Project settings")
       : tr("О проекте", "About project");
@@ -705,7 +715,11 @@ export function BoardTasks({
                   project={project}
                   board={id}
                   column={newColumn}
-                  close={() => setPanel(null)}
+                  initialTitle={newTitle}
+                  close={() => {
+                    setPanel(null);
+                    setNewTitle("");
+                  }}
                   reload={data.reload}
                 />
               )}
@@ -959,6 +973,7 @@ export function BoardTasks({
                       hideEmpty &&
                       !tasks.length &&
                       c.id !== createdColumn &&
+                      c.id !== activeQuickAddColumn &&
                       !drag.draggedId
                     )
                       return null;
@@ -1216,13 +1231,27 @@ export function BoardTasks({
                             </ul>
                           )}
                           {boardView && writable && (
-                            <button
-                              className="add-row"
-                              onClick={() => openCreate(c.id)}
-                            >
-                              <Icon name="plus" size={13} />
-                              {tr("Добавить задачу", "Add task")}
-                            </button>
+                            <QuickAddTask
+                              project={project}
+                              boardId={id}
+                              columnId={c.id}
+                              columnName={c.name}
+                              open={activeQuickAddColumn === c.id}
+                              onOpen={() =>
+                                setQuickAdd({ board: id, column: c.id })
+                              }
+                              onClose={() =>
+                                setQuickAdd((prev) =>
+                                  prev?.board === id && prev.column === c.id
+                                    ? null
+                                    : prev,
+                                )
+                              }
+                              onOpenFullForm={(draftTitle) =>
+                                openCreate(c.id, draftTitle)
+                              }
+                              reload={data.reload}
+                            />
                           )}
                         </div>
                       </section>

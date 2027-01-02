@@ -18,6 +18,7 @@ type Props = {
   boardId: string;
   context: ProjectData;
   columnId?: string | undefined;
+  initialTitle?: string | undefined;
   done: () => void;
   created?: ((id: string) => void) | undefined;
 };
@@ -26,6 +27,7 @@ export function TaskEditor({
   boardId,
   context,
   columnId,
+  initialTitle,
   done,
   created,
 }: Props) {
@@ -82,7 +84,7 @@ export function TaskEditor({
         );
       }}
     >
-      <TaskTextFields title="" description="" />
+      <TaskTextFields title={initialTitle ?? ""} description="" />
       <Picker
         label={tr("Доска и статус", "Board & status")}
         name="column"
