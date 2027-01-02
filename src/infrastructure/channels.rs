@@ -1106,6 +1106,20 @@ mod tests {
     }
 
     #[test]
+    fn registry_lists_only_configured_provider_kinds() {
+        let telegram = Arc::new(TelegramProvider::new(None).expect("unconfigured telegram"));
+        let webhook = Arc::new(WebhookProvider::new(WebhookSettings {
+            enabled: true,
+            policy: WebhookPolicy::strict(),
+        }));
+        let mut registry = ChannelRegistry::new();
+        registry.register(telegram);
+        assert!(registry.configured_kinds().is_empty(), "none configured");
+        registry.register(webhook);
+        assert_eq!(registry.configured_kinds(), vec!["webhook"]);
+    }
+
+    #[test]
     fn webhook_metadata_never_exposes_signing_secret() {
         let key = String::from("whsec_aaaabbbbccccdddd");
         let config = ChannelConfig::Webhook {

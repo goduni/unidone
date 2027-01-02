@@ -32,6 +32,7 @@ const CLAIM_DELIVERY: &str = "WITH stale AS (
         FROM channel_deliveries d
         JOIN notification_channels c ON c.id = d.channel_id
         WHERE c.enabled
+          AND c.kind = ANY($2::text[])
           AND d.available_at <= now()
           AND NOT (d.channel_id = ANY($1::uuid[]))
         ORDER BY d.available_at, d.id
@@ -114,8 +115,13 @@ impl DeliveryBackend for PgDeliveryBackend {
     }
 
     async fn claim_next(&self, excluded: &[Uuid]) -> Result<Option<Self::Job>, String> {
+        let kinds = self.registry.configured_kinds();
+        if kinds.is_empty() {
+            return Ok(None);
+        }
         sqlx::query_as::<_, ClaimedDelivery>(CLAIM_DELIVERY)
             .bind(excluded)
+            .bind(kinds)
             .fetch_optional(&self.pool)
             .await
             .map_err(|error| error.to_string())

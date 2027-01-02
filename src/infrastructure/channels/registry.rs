@@ -30,6 +30,14 @@ impl ChannelRegistry {
             .any(|provider| provider.is_configured())
     }
 
+    pub(crate) fn configured_kinds(&self) -> Vec<&'static str> {
+        self.providers
+            .iter()
+            .filter(|(_, provider)| provider.is_configured())
+            .map(|(kind, _)| kind.as_str())
+            .collect()
+    }
+
     pub(crate) async fn statuses(&self) -> Vec<ChannelProviderStatus> {
         let mut statuses = Vec::with_capacity(self.providers.len());
         for provider in self.providers.values() {

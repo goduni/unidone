@@ -383,7 +383,7 @@ async fn create_webhook(
     let body = json!({
         "kind": "webhook",
         "label": label,
-        "url": "https://hooks.example.com/unidone",
+        "url": "https://hooks.unidone.invalid/unidone",
         "events": ["tasks", "comments"],
         "space_id": space_id,
         "project_id": project_id,
@@ -431,7 +431,7 @@ async fn assert_webhook_permissions(outsider: &Client, space_id: Uuid, channel_i
 async fn assert_webhook_edit_and_rotate(owner: &Client, channel_id: &str, initial_secret: &str) {
     let patch = json!({
         "label": "Updated Hook",
-        "url": "https://hooks.example.com/v2",
+        "url": "https://hooks.unidone.invalid/v2",
         "rotate_secret": true,
     });
     let resp = owner
@@ -439,7 +439,10 @@ async fn assert_webhook_edit_and_rotate(owner: &Client, channel_id: &str, initia
         .await;
     let updated = json_response(resp, 200).await;
     assert_eq!(updated["label"], "Updated Hook");
-    assert_eq!(updated["metadata"]["url"], "https://hooks.example.com/v2");
+    assert_eq!(
+        updated["metadata"]["url"],
+        "https://hooks.unidone.invalid/v2"
+    );
     let rotated = updated["signing_secret"].as_str().expect("rotated secret");
     assert!(rotated.starts_with("whsec_"), "rotated secret prefix");
     assert_ne!(rotated, initial_secret);
