@@ -8,6 +8,62 @@ WITH query_terms AS (
                ELSE ''::tsquery
            END AS tsq
 ),
+candidates AS (
+    SELECT t.id
+    FROM tasks t
+    JOIN projects p ON p.id = t.project_id
+    WHERE $2 <> ''
+      AND $4::text IS NOT NULL
+      AND $5::numeric IS NOT NULL
+      AND t.project_id = $1
+      AND p.key = $4::text
+      AND t.number = $5::numeric
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    JOIN projects p ON p.id = t.project_id
+    WHERE $2 <> ''
+      AND $4::text IS NOT NULL
+      AND $6::text IS NOT NULL
+      AND t.project_id = $1
+      AND p.key = $4::text
+      AND ($6::text = '%' OR t.number::text LIKE $6::text)
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    WHERE $2 <> ''
+      AND $9::numeric IS NOT NULL
+      AND t.project_id = $1
+      AND t.number = $9::numeric
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    WHERE $2 <> ''
+      AND t.project_id = $1
+      AND (
+          t.search_vector @@ (SELECT tsq FROM query_terms)
+          OR lower(t.title) LIKE $3 ESCAPE '\'
+          OR (t.description IS NOT NULL AND lower(t.description) LIKE $3 ESCAPE '\')
+      )
+
+    UNION
+
+    SELECT tc.task_id AS id
+    FROM task_comments tc
+    JOIN tasks t ON t.id = tc.task_id
+    WHERE $2 <> ''
+      AND t.project_id = $1
+      AND (
+          tc.search_vector @@ (SELECT tsq FROM query_terms)
+          OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $3 ESCAPE '\')
+      )
+),
 matched AS (
     SELECT
         t.id, t.project_id, t.number, t.title, t.description, t.board_id,
@@ -17,36 +73,20 @@ matched AS (
         p.key || '-' || parent.number::text AS parent_reference,
         ($4::text IS NOT NULL AND $5::numeric IS NOT NULL AND p.key = $4::text AND t.number = $5::numeric) AS is_exact_key,
         ($4::text IS NOT NULL AND $6::text IS NOT NULL AND p.key = $4::text AND ($6::text = '%' OR t.number::text LIKE $6::text)) AS is_prefix_key
-    FROM tasks t
+    FROM candidates cand
+    JOIN tasks t ON t.id = cand.id
     JOIN projects p ON p.id = t.project_id
     JOIN board_columns c ON c.id = t.column_id
     LEFT JOIN tasks parent ON parent.id = t.parent_id
-    CROSS JOIN query_terms q
+    LEFT JOIN task_labels fl ON fl.task_id = t.id AND fl.label_id = $15
     WHERE t.project_id = $1
       AND ($10::uuid IS NULL OR t.assignee_id = $10)
       AND ($11::boolean IS NULL OR c.is_complete = $11)
       AND ($12::uuid IS NULL OR t.column_id = $12)
       AND ($13::uuid IS NULL OR t.parent_id = $13)
       AND ($14::text IS NULL OR t.priority = $14)
-      AND ($15::uuid IS NULL OR EXISTS(SELECT FROM task_labels tl WHERE tl.task_id = t.id AND tl.label_id = $15))
+      AND ($15::uuid IS NULL OR fl.task_id IS NOT NULL)
       AND ($16::uuid IS NULL OR t.board_id = $16)
-      AND (
-          ($4::text IS NOT NULL AND $5::numeric IS NOT NULL AND p.key = $4::text AND t.number = $5::numeric)
-          OR ($4::text IS NOT NULL AND $6::text IS NOT NULL AND p.key = $4::text AND ($6::text = '%' OR t.number::text LIKE $6::text))
-          OR ($9::numeric IS NOT NULL AND t.number = $9::numeric)
-          OR t.search_vector @@ q.tsq
-          OR lower(t.title) LIKE $3 ESCAPE '\'
-          OR (t.description IS NOT NULL AND lower(t.description) LIKE $3 ESCAPE '\')
-          OR EXISTS (
-              SELECT 1
-              FROM task_comments tc
-              WHERE tc.task_id = t.id
-                AND (
-                    tc.search_vector @@ q.tsq
-                    OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $3 ESCAPE '\')
-                )
-          )
-      )
 )
 SELECT
     m.id, m.project_id, m.number, m.title, m.description, m.board_id,
@@ -62,7 +102,8 @@ CROSS JOIN query_terms q
 LEFT JOIN LATERAL (
     SELECT COALESCE(MAX(ts_rank(tc.search_vector, q.tsq)), 0.0::real) AS max_rank
     FROM task_comments tc
-    WHERE tc.task_id = m.id
+    WHERE $2 <> ''
+      AND tc.task_id = m.id
       AND (
           tc.search_vector @@ q.tsq
           OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $3 ESCAPE '\')

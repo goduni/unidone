@@ -109,7 +109,7 @@ pub(super) struct Search {
     pub parent_task_key: Option<String>,
     pub priority: Option<TaskPriority>,
     pub label_id: Option<Uuid>,
-    /// Pass the previous page's `next_cursor` with the same project and filters.
+    /// Pass the previous page's `next_cursor` with the same project and filters (task number when query is omitted, ranked offset when query is provided).
     pub cursor: Option<u64>,
 }
 

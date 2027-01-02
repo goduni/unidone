@@ -150,6 +150,177 @@ const fn is_cyrillic(ch: char) -> bool {
 mod tests {
     use super::ParsedSearch;
     use sqlx::types::Decimal;
+    use std::collections::BTreeSet;
+
+    struct SearchSqlSpec {
+        name: &'static str,
+        sql: &'static str,
+        bind_count: usize,
+        min_branches: usize,
+        required_scope: &'static [&'static str],
+    }
+
+    const SEARCH_SQL_SPECS: [SearchSqlSpec; 3] = [
+        SearchSqlSpec {
+            name: "search_hits.sql",
+            sql: include_str!("search_hits.sql"),
+            bind_count: 13,
+            min_branches: 6,
+            required_scope: &[
+                "P.SPACE_ID = $1",
+                "JOIN PROJECT_MEMBERS M ON M.PROJECT_ID = P.ID AND M.USER_ID = $2",
+                "($3::UUID IS NULL OR P.ID = $3)",
+            ],
+        },
+        SearchSqlSpec {
+            name: "search_ranked.sql",
+            sql: include_str!("search_ranked.sql"),
+            bind_count: 18,
+            min_branches: 5,
+            required_scope: &["T.PROJECT_ID = $1"],
+        },
+        SearchSqlSpec {
+            name: "board.sql",
+            sql: include_str!("board.sql"),
+            bind_count: 10,
+            min_branches: 6,
+            required_scope: &["T.PROJECT_ID = $1", "T.BOARD_ID = $2"],
+        },
+    ];
+
+    fn normalize_sql(sql: &str) -> String {
+        sql.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_uppercase()
+    }
+
+    fn extract_candidates_cte(sql: &str) -> Option<String> {
+        let normalized = normalize_sql(sql);
+        let (_, after_open) = normalized.split_once("CANDIDATES AS (")?;
+        let mut depth: usize = 1;
+        for (idx, ch) in after_open.char_indices() {
+            match ch {
+                '(' => depth = depth.saturating_add(1),
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth == 0 {
+                return after_open.get(..idx).map(str::to_owned);
+            }
+        }
+        None
+    }
+
+    fn collect_bind_indices(sql: &str) -> BTreeSet<usize> {
+        let mut indices = BTreeSet::new();
+        let bytes = sql.as_bytes();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            if bytes[pos] == b'$' {
+                pos = parse_bind_at(bytes, pos.saturating_add(1), &mut indices);
+            } else {
+                pos = pos.saturating_add(1);
+            }
+        }
+        indices
+    }
+
+    fn parse_bind_at(bytes: &[u8], start: usize, indices: &mut BTreeSet<usize>) -> usize {
+        let mut cursor = start;
+        let mut number: usize = 0;
+        let mut has_digits = false;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+            has_digits = true;
+            let digit = usize::from(bytes[cursor].saturating_sub(b'0'));
+            number = number.saturating_mul(10).saturating_add(digit);
+            cursor = cursor.saturating_add(1);
+        }
+        if has_digits {
+            let _ = indices.insert(number);
+        }
+        cursor
+    }
+
+    #[test]
+    fn search_sql_uses_indexable_union_branches_without_or_exists() {
+        for spec in SEARCH_SQL_SPECS {
+            let normalized = normalize_sql(spec.sql);
+            assert!(
+                !normalized.contains("OR EXISTS"),
+                "{} must not contain OR EXISTS",
+                spec.name
+            );
+            let candidates =
+                extract_candidates_cte(spec.sql).expect("search SQL must define a candidates CTE");
+            let branches: Vec<&str> = candidates.split(" UNION ").collect();
+            assert!(
+                branches.len() >= spec.min_branches,
+                "{} expected >= {} UNION branches, got {}",
+                spec.name,
+                spec.min_branches,
+                branches.len()
+            );
+            assert_branch_separation(spec.name, &branches);
+            assert_branch_scoping(spec.name, &branches, spec.required_scope);
+        }
+    }
+
+    fn assert_branch_scoping(name: &str, branches: &[&str], required_scope: &[&str]) {
+        for (idx, branch) in branches.iter().enumerate() {
+            for clause in required_scope {
+                assert!(
+                    branch.contains(clause),
+                    "{name} branch {idx} missing scope clause: {clause}"
+                );
+            }
+        }
+    }
+
+    fn is_exact_key_branch(branch: &str) -> bool {
+        branch.contains("P.KEY =")
+            && branch.contains("T.NUMBER =")
+            && !branch.contains("SEARCH_VECTOR")
+            && !branch.contains("TASK_COMMENTS")
+    }
+
+    fn is_task_text_branch(branch: &str) -> bool {
+        branch.contains("T.SEARCH_VECTOR @@ (SELECT TSQ FROM QUERY_TERMS)")
+            && branch.contains("LOWER(T.TITLE) LIKE")
+            && !branch.contains("TASK_COMMENTS")
+            && !branch.contains("EXISTS")
+    }
+
+    fn is_comment_text_branch(branch: &str) -> bool {
+        branch.contains("FROM TASK_COMMENTS TC")
+            && branch.contains("TC.SEARCH_VECTOR @@ (SELECT TSQ FROM QUERY_TERMS)")
+            && branch.contains("LOWER(TC.BODY) LIKE")
+            && !branch.contains("T.SEARCH_VECTOR")
+    }
+
+    fn assert_branch_separation(name: &str, branches: &[&str]) {
+        assert!(
+            branches.iter().copied().any(is_exact_key_branch),
+            "{name} missing isolated exact-key branch"
+        );
+        assert!(
+            branches.iter().copied().any(is_task_text_branch),
+            "{name} missing isolated task FTS/trgm branch"
+        );
+        assert!(
+            branches.iter().copied().any(is_comment_text_branch),
+            "{name} missing isolated task_comments FTS/trgm branch"
+        );
+    }
+
+    #[test]
+    fn search_sql_bind_parameters_are_contiguous() {
+        for spec in SEARCH_SQL_SPECS {
+            let found = collect_bind_indices(spec.sql);
+            let expected: BTreeSet<usize> = (1..=spec.bind_count).collect();
+            assert_eq!(found, expected, "{} bind parameter mismatch", spec.name);
+        }
+    }
 
     #[test]
     fn parses_exact_and_prefix_task_keys() {

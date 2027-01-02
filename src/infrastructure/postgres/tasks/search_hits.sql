@@ -8,6 +8,85 @@ WITH query_terms AS (
                ELSE ''::tsquery
            END AS tsq
 ),
+candidates AS (
+    SELECT t.id
+    FROM projects p
+    JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
+    JOIN tasks t ON t.project_id = p.id
+    WHERE $4 = ''
+      AND p.space_id = $1
+      AND ($3::uuid IS NULL OR p.id = $3)
+
+    UNION
+
+    SELECT t.id
+    FROM projects p
+    JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
+    JOIN tasks t ON t.project_id = p.id
+    WHERE $4 <> ''
+      AND $6::text IS NOT NULL
+      AND $7::numeric IS NOT NULL
+      AND p.space_id = $1
+      AND ($3::uuid IS NULL OR p.id = $3)
+      AND p.key = $6::text
+      AND t.number = $7::numeric
+
+    UNION
+
+    SELECT t.id
+    FROM projects p
+    JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
+    JOIN tasks t ON t.project_id = p.id
+    WHERE $4 <> ''
+      AND $6::text IS NOT NULL
+      AND $8::text IS NOT NULL
+      AND p.space_id = $1
+      AND ($3::uuid IS NULL OR p.id = $3)
+      AND p.key = $6::text
+      AND ($8::text = '%' OR t.number::text LIKE $8::text)
+
+    UNION
+
+    SELECT t.id
+    FROM projects p
+    JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
+    JOIN tasks t ON t.project_id = p.id
+    WHERE $4 <> ''
+      AND $11::numeric IS NOT NULL
+      AND p.space_id = $1
+      AND ($3::uuid IS NULL OR p.id = $3)
+      AND t.number = $11::numeric
+
+    UNION
+
+    SELECT t.id
+    FROM tasks t
+    JOIN projects p ON p.id = t.project_id
+    JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
+    WHERE $4 <> ''
+      AND p.space_id = $1
+      AND ($3::uuid IS NULL OR p.id = $3)
+      AND (
+          t.search_vector @@ (SELECT tsq FROM query_terms)
+          OR lower(t.title) LIKE $5 ESCAPE '\'
+          OR (t.description IS NOT NULL AND lower(t.description) LIKE $5 ESCAPE '\')
+      )
+
+    UNION
+
+    SELECT tc.task_id AS id
+    FROM task_comments tc
+    JOIN tasks t ON t.id = tc.task_id
+    JOIN projects p ON p.id = t.project_id
+    JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
+    WHERE $4 <> ''
+      AND p.space_id = $1
+      AND ($3::uuid IS NULL OR p.id = $3)
+      AND (
+          tc.search_vector @@ (SELECT tsq FROM query_terms)
+          OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $5 ESCAPE '\')
+      )
+),
 matched AS (
     SELECT
         t.id,
@@ -21,30 +100,12 @@ matched AS (
         t.search_vector,
         ($6::text IS NOT NULL AND $7::numeric IS NOT NULL AND p.key = $6::text AND t.number = $7::numeric) AS is_exact_key,
         ($6::text IS NOT NULL AND $8::text IS NOT NULL AND p.key = $6::text AND ($8::text = '%' OR t.number::text LIKE $8::text)) AS is_prefix_key
-    FROM projects p
+    FROM candidates c
+    JOIN tasks t ON t.id = c.id
+    JOIN projects p ON p.id = t.project_id
     JOIN project_members m ON m.project_id = p.id AND m.user_id = $2
-    JOIN tasks t ON t.project_id = p.id
-    CROSS JOIN query_terms q
     WHERE p.space_id = $1
       AND ($3::uuid IS NULL OR p.id = $3)
-      AND (
-          $4 = ''
-          OR ($6::text IS NOT NULL AND $7::numeric IS NOT NULL AND p.key = $6::text AND t.number = $7::numeric)
-          OR ($6::text IS NOT NULL AND $8::text IS NOT NULL AND p.key = $6::text AND ($8::text = '%' OR t.number::text LIKE $8::text))
-          OR ($11::numeric IS NOT NULL AND t.number = $11::numeric)
-          OR t.search_vector @@ q.tsq
-          OR lower(t.title) LIKE $5 ESCAPE '\'
-          OR (t.description IS NOT NULL AND lower(t.description) LIKE $5 ESCAPE '\')
-          OR EXISTS (
-              SELECT 1
-              FROM task_comments tc
-              WHERE tc.task_id = t.id
-                AND (
-                    tc.search_vector @@ q.tsq
-                    OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $5 ESCAPE '\')
-                )
-          )
-      )
 )
 SELECT m.id, m.title, m.reference, m.project_id, m.project_name
 FROM matched m

@@ -1,9 +1,19 @@
 use super::{
-    client::{Client, json_response, rpc},
+    client::{Client, database_url, json_response, rpc},
     project_api::project,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use sqlx::{
+    PgPool, Postgres, Transaction,
+    postgres::PgArguments,
+    query::QueryScalar,
+    types::{Decimal, Json},
+};
+use std::collections::BTreeSet;
 use url::form_urlencoded;
+use uuid::Uuid;
+
+type ExplainStatement<'query> = QueryScalar<'query, Postgres, Json<Value>, PgArguments>;
 
 struct SearchFixture {
     space: String,
@@ -371,4 +381,218 @@ async fn assert_secret_hidden(
     assert!(member_rest.is_empty(), "member leaked {query}");
     let member_mcp = mcp_space_refs(member, &visible.space_id, query).await;
     assert!(member_mcp.is_empty(), "MCP member leaked {query}");
+}
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn search_handles_stopwords_and_mixed_stopword_phrases() {
+    let user = McpUser::signed_in().await;
+    let fixture = setup_fixture(&user.client, "STOP").await;
+    let en_task = add_task(&user.client, &fixture, "Running the worker", None).await;
+    let ru_task = add_task(&user.client, &fixture, "Работа и тесты", None).await;
+    let _ = add_task(&user.client, &fixture, "Обычный заголовок", None).await;
+    let en_key = en_task["reference"].as_str().expect("en ref");
+    let ru_key = ru_task["reference"].as_str().expect("ru ref");
+    assert_stopword_queries(&user, &fixture, en_key, ru_key).await;
+}
+
+async fn assert_stopword_queries(
+    user: &McpUser,
+    fixture: &SearchFixture,
+    en_key: &str,
+    ru_key: &str,
+) {
+    assert_eq!(
+        rest_space_refs(&user.client, &fixture.space, "the").await,
+        vec![en_key.to_owned()]
+    );
+    assert_eq!(
+        rest_space_refs(&user.client, &fixture.space, "и").await,
+        vec![ru_key.to_owned()]
+    );
+    assert_eq!(
+        rest_space_refs(&user.client, &fixture.space, "в running").await,
+        vec![en_key.to_owned()]
+    );
+    assert_eq!(
+        mcp_space_refs(user, &fixture.space_id, "в running").await,
+        vec![en_key.to_owned()]
+    );
+}
+
+#[derive(Clone, Copy)]
+enum ExplainMode {
+    KeyLookup,
+    GinIndexes,
+}
+
+struct ExplainQuery {
+    space_id: Uuid,
+    user_id: Uuid,
+    raw: &'static str,
+    like_pattern: &'static str,
+    key_project: Option<&'static str>,
+    key_number: Option<Decimal>,
+    key_prefix: Option<&'static str>,
+}
+
+#[derive(Default)]
+struct PlanSummary {
+    indexes: BTreeSet<String>,
+    has_correlated_subplan: bool,
+}
+
+fn inspect_plan_node(node: &Value, summary: &mut PlanSummary) {
+    if let Some(map) = node.as_object() {
+        record_plan_fields(map, summary);
+        for nested in map.values() {
+            inspect_plan_node(nested, summary);
+        }
+    } else if let Some(children) = node.as_array() {
+        for child in children {
+            inspect_plan_node(child, summary);
+        }
+    } else {
+        // Primitive JSON values do not contain nested plan nodes.
+    }
+}
+
+fn record_plan_fields(map: &Map<String, Value>, summary: &mut PlanSummary) {
+    if let Some(index_name) = map.get("Index Name").and_then(Value::as_str) {
+        let _ = summary.indexes.insert(index_name.to_owned());
+    }
+    if map.get("Parent Relationship").and_then(Value::as_str) == Some("SubPlan") {
+        summary.has_correlated_subplan = true;
+    }
+    if map
+        .get("Filter")
+        .and_then(Value::as_str)
+        .is_some_and(|filter_text| filter_text.contains("SubPlan"))
+    {
+        summary.has_correlated_subplan = true;
+    }
+}
+
+async fn explain_search_hits(
+    pool: &PgPool,
+    mode: ExplainMode,
+    query_spec: &ExplainQuery,
+) -> PlanSummary {
+    const EXPLAIN_SQL: &str = concat!(
+        "EXPLAIN (FORMAT JSON) ",
+        include_str!("../../src/infrastructure/postgres/tasks/search_hits.sql")
+    );
+    let mut tx = pool.begin().await.expect("begin explain transaction");
+    configure_explain_tx(&mut tx, mode).await;
+    let plan: Json<Value> = bind_explain_query(sqlx::query_scalar(EXPLAIN_SQL), query_spec)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("explain search_hits");
+    tx.rollback().await.expect("rollback explain transaction");
+    let mut summary = PlanSummary::default();
+    inspect_plan_node(&plan.0, &mut summary);
+    summary
+}
+
+async fn configure_explain_tx(tx: &mut Transaction<'_, Postgres>, mode: ExplainMode) {
+    let _ = sqlx::query("SET LOCAL enable_seqscan = off")
+        .execute(&mut **tx)
+        .await
+        .expect("disable seqscan");
+    match mode {
+        ExplainMode::KeyLookup => {}
+        ExplainMode::GinIndexes => {
+            let _ = sqlx::query("SET LOCAL enable_nestloop = off")
+                .execute(&mut **tx)
+                .await
+                .expect("disable nestloop");
+            let _ = sqlx::query("SET LOCAL enable_mergejoin = off")
+                .execute(&mut **tx)
+                .await
+                .expect("disable mergejoin");
+        }
+    }
+}
+
+fn bind_explain_query<'query>(
+    statement: ExplainStatement<'query>,
+    query_spec: &'query ExplainQuery,
+) -> ExplainStatement<'query> {
+    statement
+        .bind(query_spec.space_id)
+        .bind(query_spec.user_id)
+        .bind(None::<Uuid>)
+        .bind(query_spec.raw)
+        .bind(query_spec.like_pattern)
+        .bind(query_spec.key_project)
+        .bind(query_spec.key_number)
+        .bind(query_spec.key_prefix)
+        .bind("")
+        .bind("")
+        .bind(None::<Decimal>)
+        .bind(20_i64)
+        .bind(0_i64)
+}
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn search_explain_uses_key_and_gin_indexes_without_or_exists() {
+    let user = McpUser::signed_in().await;
+    let fixture = setup_fixture(&user.client, "PLAN").await;
+    let desc = Some("Описание сертификата доступа");
+    let task = add_task(&user.client, &fixture, "Сертификат доступа", desc).await;
+    let _ = add_comment(&user.client, &fixture, &task, "Подробности сертификата").await;
+    let space_id = Uuid::parse_str(&fixture.space_id).expect("space uuid");
+    let pool = PgPool::connect(&database_url()).await.expect("test db");
+    assert_key_explain_plan(&pool, space_id, user.client.id()).await;
+    assert_gin_explain_plan(&pool, space_id, user.client.id()).await;
+}
+
+fn assert_plan_indexes(summary: &PlanSummary, expected: &[&str]) {
+    assert!(!summary.has_correlated_subplan, "correlated OR EXISTS plan");
+    for index in expected {
+        assert!(
+            summary.indexes.contains(*index),
+            "expected {index} in {:?}",
+            summary.indexes
+        );
+    }
+}
+
+async fn assert_key_explain_plan(pool: &PgPool, space_id: Uuid, user_id: Uuid) {
+    let key_query = ExplainQuery {
+        space_id,
+        user_id,
+        raw: "PLAN-1",
+        like_pattern: "%plan-1%",
+        key_project: Some("PLAN"),
+        key_number: Some(Decimal::from(1)),
+        key_prefix: Some("1%"),
+    };
+    let summary = explain_search_hits(pool, ExplainMode::KeyLookup, &key_query).await;
+    assert_plan_indexes(
+        &summary,
+        &["projects_space_id_key_key", "tasks_project_id_number_key"],
+    );
+}
+
+async fn assert_gin_explain_plan(pool: &PgPool, space_id: Uuid, user_id: Uuid) {
+    let text_query = ExplainQuery {
+        space_id,
+        user_id,
+        raw: "сертификат",
+        like_pattern: "%сертификат%",
+        key_project: None,
+        key_number: None,
+        key_prefix: None,
+    };
+    let summary = explain_search_hits(pool, ExplainMode::GinIndexes, &text_query).await;
+    let expected = [
+        "tasks_search_fts",
+        "tasks_title_trgm",
+        "tasks_description_trgm",
+        "task_comments_search_fts",
+        "task_comments_body_trgm",
+    ];
+    assert_plan_indexes(&summary, &expected);
 }
