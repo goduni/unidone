@@ -16,7 +16,7 @@ COPY migrations/*.sql migrations/
 USER 10001:10001
 CMD ["sh", "-ec", "sqlx migrate run --source /app/migrations && exec unidone"]
 
-FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun
+FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS bun
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS web-build
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src/web
