@@ -266,6 +266,108 @@ async fn open_sse_stream(app: &Router, client: &Client) -> BodyDataStream {
     response.into_body().into_data_stream()
 }
 
+struct SseContext {
+    app: Router,
+    owner: Client,
+    member: Client,
+    fixture: BoardFixture,
+    col: String,
+}
+
+impl SseContext {
+    async fn create_task(&self) {
+        let body = json!({"title": "Live check", "board_id": self.fixture.board_id, "column_id": self.col});
+        let req =
+            self.owner
+                .authorized_json("POST", &format!("{}/tasks", self.fixture.project), &body);
+        let status = self.app.clone().oneshot(req).await.expect("task").status();
+        assert_eq!(status, 201);
+    }
+
+    async fn add_member(&self, path: &str) {
+        let req = self.owner.authorized_json(
+            "POST",
+            &format!("{path}/members"),
+            &json!({"login": self.member.login(), "role": "member"}),
+        );
+        let status = self.app.clone().oneshot(req).await.expect("add").status();
+        assert_eq!(status, 201);
+    }
+
+    async fn revoke_member(&self, path: &str) {
+        let req = self.owner.authorized_delete(&self.member.member_path(path));
+        let status = self
+            .app
+            .clone()
+            .oneshot(req)
+            .await
+            .expect("revoke")
+            .status();
+        assert_eq!(status, 204);
+    }
+}
+
+async fn assert_no_scoped_sse_event(stream: &mut BodyDataStream) {
+    while let Ok(Some(Ok(chunk))) = timeout(Duration::from_millis(250), stream.next()).await {
+        let text = String::from_utf8(chunk.to_vec()).expect("utf8");
+        assert!(
+            !text.contains("\"scope\":\"space\"")
+                && !text.contains("\"scope\":\"project\"")
+                && !text.contains("\"scope\":\"task\""),
+            "unexpected scoped SSE event leaked: {text}"
+        );
+    }
+}
+
+async fn read_sse_matching(stream: &mut BodyDataStream, needle: &str) {
+    for _ in 0..8 {
+        if read_sse_text(stream).await.contains(needle) {
+            return;
+        }
+    }
+    panic!("did not receive SSE chunk containing {needle}");
+}
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn sse_membership_changes_apply_immediately_without_leaks() {
+    let owner = Client::signed_in().await;
+    let fixture = setup_board(&owner, "MEM").await;
+    let col = add_column(&owner, &fixture.board_path, "Open").await;
+    let ctx = SseContext {
+        app: unidone::api(&database_url()).await.expect("api"),
+        owner,
+        member: Client::signed_in().await,
+        fixture,
+        col,
+    };
+    let mut member_stream = open_sse_stream(&ctx.app, &ctx.member).await;
+    ctx.create_task().await;
+    assert_no_scoped_sse_event(&mut member_stream).await;
+    verify_project_grant_and_revoke(&ctx, &mut member_stream).await;
+    verify_space_revoke(&ctx, &mut member_stream).await;
+}
+
+async fn verify_project_grant_and_revoke(ctx: &SseContext, stream: &mut BodyDataStream) {
+    ctx.add_member(&ctx.fixture.space).await;
+    read_sse_matching(stream, "\"scope\":\"space\"").await;
+    ctx.add_member(&ctx.fixture.project).await;
+    read_sse_matching(stream, "\"scope\":\"project\"").await;
+    ctx.create_task().await;
+    read_sse_matching(stream, "\"scope\":\"task\"").await;
+    ctx.revoke_member(&ctx.fixture.project).await;
+    ctx.create_task().await;
+    assert_no_scoped_sse_event(stream).await;
+}
+
+async fn verify_space_revoke(ctx: &SseContext, stream: &mut BodyDataStream) {
+    ctx.add_member(&ctx.fixture.project).await;
+    read_sse_matching(stream, "\"scope\":\"project\"").await;
+    ctx.revoke_member(&ctx.fixture.space).await;
+    ctx.create_task().await;
+    assert_no_scoped_sse_event(stream).await;
+}
+
 #[tokio::test]
 #[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
 async fn service_accounts_issue_tokens_block_password_login_and_revoke() {

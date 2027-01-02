@@ -302,6 +302,7 @@ async fn increment_uses(tx: &mut Tx, invite_id: Uuid) -> Result<(), AuthError> {
 }
 
 fn broadcast_accepted(events: &LiveHub, actor: Uuid, space_id: Uuid, projects: &[Uuid]) {
+    events.user_membership_changed(actor);
     events.space_changed(space_id);
     for &project_id in projects {
         events.project_changed(space_id, project_id);
