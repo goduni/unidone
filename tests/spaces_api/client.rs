@@ -141,6 +141,15 @@ impl Client {
             .expect("valid GET request")
     }
 
+    pub(super) fn authorized_delete(&self, path: &str) -> Request<Body> {
+        Request::builder()
+            .method("DELETE")
+            .uri(path)
+            .header(header::COOKIE, &self.cookie)
+            .body(Body::empty())
+            .expect("valid DELETE request")
+    }
+
     pub(super) fn authorized_json(
         &self,
         method: &str,

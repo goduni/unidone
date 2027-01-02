@@ -49,6 +49,7 @@ impl SpaceStore for PgSpaces {
         claim_new_space_avatar(&mut tx, space.id(), avatar_url).await?;
         let created = insert_space_row(&mut tx, space, owner, avatar_url).await?;
         tx.commit().await.map_err(failed)?;
+        self.events.user_membership_changed(owner.user_id());
         self.events.space_changed(space.id());
         Ok(created)
     }
@@ -106,6 +107,7 @@ impl SpaceStore for PgSpaces {
         tx.commit()
             .await
             .map_err(SpaceFailure::storage("commit space deletion"))?;
+        self.events.space_membership_invalidated(access.space);
         self.events.space_changed(access.space);
         Ok(())
     }
@@ -144,7 +146,8 @@ impl SpaceStore for PgSpaces {
         login: &str,
         role: SpaceRole,
     ) -> Result<(), SpaceFailure> {
-        members::add(&self.pool, access, login, role).await?;
+        let user = members::add(&self.pool, access, login, role).await?;
+        self.events.user_membership_changed(user);
         self.events.space_changed(access.space);
         Ok(())
     }
@@ -155,6 +158,9 @@ impl SpaceStore for PgSpaces {
         batch: BatchAddition<'_>,
     ) -> Result<BatchAddOutcome, SpaceFailure> {
         let outcome = members::add_batch(&self.pool, access, &batch).await?;
+        for &user in &outcome.added {
+            self.events.user_membership_changed(user);
+        }
         self.events.space_changed(access.space);
         for project in batch.projects {
             self.events
@@ -179,6 +185,7 @@ impl SpaceStore for PgSpaces {
 
     async fn remove(&self, access: SpaceAccess, user: Uuid) -> Result<(), SpaceFailure> {
         members::remove(&self.pool, access, user).await?;
+        self.events.user_membership_changed(user);
         self.events.space_changed(access.space);
         self.events.inbox_changed(user);
         Ok(())

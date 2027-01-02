@@ -75,7 +75,7 @@ pub(super) async fn add(
     access: SpaceAccess,
     login: &str,
     role: SpaceRole,
-) -> Result<(), SpaceFailure> {
+) -> Result<Uuid, SpaceFailure> {
     let (mut tx, manager) = management(pool, access).await?;
     if !manager.can_assign_role(None, role) {
         return Err(SpaceFailure::OwnerRequired);
@@ -85,7 +85,8 @@ pub(super) async fn add(
     notify_space(&mut tx, access, SpaceEvent::Added(user, role.as_str())).await?;
     tx.commit()
         .await
-        .map_err(SpaceFailure::storage("commit space member addition"))
+        .map_err(SpaceFailure::storage("commit space member addition"))?;
+    Ok(user)
 }
 
 pub(super) async fn add_batch(

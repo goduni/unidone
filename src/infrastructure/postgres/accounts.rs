@@ -517,6 +517,7 @@ fn broadcast_registration_grants(events: &LiveHub, user_id: Uuid, granted: Grant
     let Some((space_id, projects)) = granted else {
         return;
     };
+    events.user_membership_changed(user_id);
     events.space_changed(space_id);
     for project_id in projects {
         events.project_changed(space_id, project_id);

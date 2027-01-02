@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::sync::Arc;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -12,6 +13,13 @@ pub(crate) enum EventScope {
     Project,
     Task,
     Resync,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MembershipTarget {
+    User(Uuid),
+    Space(Uuid),
+    Project(Uuid),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -29,9 +37,15 @@ pub(crate) struct LiveNotice {
     pub recipient: Option<Uuid>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum LiveSignal {
+    Notice(Arc<LiveNotice>),
+    MembershipChanged(MembershipTarget),
+}
+
 #[derive(Clone)]
 pub(crate) struct LiveHub {
-    sender: broadcast::Sender<LiveNotice>,
+    sender: broadcast::Sender<LiveSignal>,
 }
 
 impl LiveHub {
@@ -40,12 +54,28 @@ impl LiveHub {
         Self { sender }
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<LiveNotice> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<LiveSignal> {
         self.sender.subscribe()
     }
 
     pub(crate) fn publish(&self, notice: LiveNotice) {
-        let _ = self.sender.send(notice);
+        let _ = self.sender.send(LiveSignal::Notice(Arc::new(notice)));
+    }
+
+    fn invalidate_membership(&self, target: MembershipTarget) {
+        let _ = self.sender.send(LiveSignal::MembershipChanged(target));
+    }
+
+    pub(crate) fn user_membership_changed(&self, user_id: Uuid) {
+        self.invalidate_membership(MembershipTarget::User(user_id));
+    }
+
+    pub(crate) fn space_membership_invalidated(&self, space_id: Uuid) {
+        self.invalidate_membership(MembershipTarget::Space(space_id));
+    }
+
+    pub(crate) fn project_membership_invalidated(&self, project_id: Uuid) {
+        self.invalidate_membership(MembershipTarget::Project(project_id));
     }
 
     pub(crate) fn task_changed(&self, space_id: Uuid, project_id: Uuid, task_id: Uuid) {

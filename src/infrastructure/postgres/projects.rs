@@ -44,6 +44,7 @@ impl ProjectStore for PgProjects {
         creator: &ProjectMember,
     ) -> Result<VisibleProject, ProjectFailure> {
         let created = write::create(&self.pool, project, board, creator).await?;
+        self.events.user_membership_changed(creator.user_id());
         self.events.space_changed(project.space_id());
         Ok(created)
     }
@@ -110,6 +111,7 @@ impl ProjectStore for PgProjects {
         }
         delete_project_in_tx(&mut tx, access).await?;
         access::commit(tx).await?;
+        self.events.project_membership_invalidated(access.project);
         self.events.space_changed(access.scope.space);
         Ok(())
     }
@@ -129,8 +131,11 @@ impl ProjectStore for PgProjects {
     ) -> Result<(), ProjectFailure> {
         let (mut tx, visible) = access::management(&self.pool, access).await?;
         visible.project.require_active()?;
-        members::apply(&mut tx, access, change).await?;
+        let affected = members::apply(&mut tx, access, change).await?;
         access::commit(tx).await?;
+        if let Some(user) = affected {
+            self.events.user_membership_changed(user);
+        }
         self.events
             .project_changed(access.scope.space, access.project);
         Ok(())

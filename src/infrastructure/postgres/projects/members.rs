@@ -62,11 +62,17 @@ pub(super) async fn apply(
     tx: &mut Write,
     access: ProjectAccess,
     change: MemberChange,
-) -> Result<(), ProjectFailure> {
+) -> Result<Option<Uuid>, ProjectFailure> {
     match change {
-        MemberChange::Add { login, role } => add(tx, access, &login, role).await,
-        MemberChange::Change { user, role } => change_role(tx, access, user, role).await,
-        MemberChange::Remove { user } => remove(tx, access, user).await,
+        MemberChange::Add { login, role } => add(tx, access, &login, role).await.map(Some),
+        MemberChange::Change { user, role } => {
+            change_role(tx, access, user, role).await?;
+            Ok(None)
+        }
+        MemberChange::Remove { user } => {
+            remove(tx, access, user).await?;
+            Ok(Some(user))
+        }
     }
 }
 
@@ -130,7 +136,7 @@ async fn add(
     access: ProjectAccess,
     login: &str,
     role: ProjectRole,
-) -> Result<(), ProjectFailure> {
+) -> Result<Uuid, ProjectFailure> {
     let user = active_member(tx, access.scope.space, login).await?;
     let inserted = sqlx::query(
         "INSERT INTO project_members(space_id,project_id,user_id,role) VALUES($1,$2,$3,$4)
@@ -146,7 +152,8 @@ async fn add(
     if inserted.rows_affected() == 0 {
         return Err(ProjectFailure::AlreadyMember);
     }
-    notify_project(tx, access, MemberEvent::Added(user, role.as_str())).await
+    notify_project(tx, access, MemberEvent::Added(user, role.as_str())).await?;
+    Ok(user)
 }
 
 enum MemberEvent<'role> {
