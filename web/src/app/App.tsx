@@ -56,6 +56,7 @@ import {
   BoardTasks,
   TaskDetails,
   ProjectSearch,
+  boardReturnHref,
   type TaskViewMode,
 } from "../features/tasks";
 import { useRead, Result } from "../shared/read";
@@ -777,7 +778,7 @@ function ProjectPage({
             project={path}
             id={itemId}
             writable={!project.archived_at && project.role !== "observer"}
-            removed={(id) => navigate(path + "/boards/" + id + "?view=list")}
+            removed={(id) => navigate(boardReturnHref(path, id))}
           />
         ) : !boardId && params.get("open") === "first" && items[0] ? (
           <Redirect

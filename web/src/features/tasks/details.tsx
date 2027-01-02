@@ -40,6 +40,7 @@ import { TaskDescription } from "./description";
 import { instant, localInput, useCurrentMinute } from "../../shared/date";
 import { TaskDeadline } from "./deadline";
 import { Files } from "./files";
+import { boardReturnHref } from "./board-query";
 
 export function TaskLink({
   project,
@@ -139,7 +140,7 @@ export function TaskDetails({
           <article className="issue">
             <div className="issue-heading">
               <div className="issue-context">
-                <a href={project + "/boards/" + item.board_id + "?view=list"}>
+                <a href={boardReturnHref(project, item.board_id)}>
                   <Icon name="back" size={14} />
                   {b?.name ?? tr("К доске", "Back to board")}
                 </a>

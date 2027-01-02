@@ -177,7 +177,7 @@ async function check() {
     throw Error("reset left active filters");
   dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
   document
-    .querySelector<HTMLAnchorElement>('.view-tabs a[href$="view=board"]')!
+    .querySelector<HTMLAnchorElement>('.view-tabs a[href*="view=board"]')!
     .click();
   await waitFor(
     () => document.querySelector(".kanban .task-row"),
