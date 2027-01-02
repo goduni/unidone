@@ -131,6 +131,11 @@ for (const [scenario, name, expected] of [
     "outgoing webhooks can be created, revealed once, tested, rotated, edited, and deleted without Telegram",
     "ok",
   ],
+  [
+    "task-dependencies",
+    "task dependencies show blocked indicators, prevent cycles, and respect read access",
+    "ok",
+  ],
 ] as const)
   test.skipIf(!chrome)(
     name,
@@ -271,6 +276,7 @@ for (const [scenario, name, expected] of [
                   priority: "none",
                   label_ids: [],
                   is_complete: false,
+                  is_blocked: false,
                   assignee_id: null,
                   parent_id: null,
                   due_at: null,
@@ -310,6 +316,7 @@ for (const [scenario, name, expected] of [
                     reference: p.key + "-" + (i + 1),
                     title: (p.id === "p" ? "Макет " : "Книга ") + (i + 1),
                     description: i < 50 ? "Верстка" : "",
+                    is_blocked: false,
                   })),
                 )
                 .filter((t) =>

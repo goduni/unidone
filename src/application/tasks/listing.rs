@@ -24,6 +24,7 @@ pub(crate) struct BoardTask {
     #[serde(with = "time::serde::rfc3339::option")]
     due_at: Option<OffsetDateTime>,
     is_complete: bool,
+    is_blocked: bool,
     comment_count: i64,
     child_count: i64,
     cover_id: Option<Uuid>,
@@ -37,6 +38,7 @@ pub(crate) struct SearchHit {
     pub title: String,
     pub project_id: Uuid,
     pub project_name: String,
+    pub is_blocked: bool,
 }
 
 #[derive(sqlx::FromRow, Serialize)]

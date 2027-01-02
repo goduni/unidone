@@ -23,6 +23,7 @@ function makeTask(
     assignee_id: null,
     due_at: null,
     is_complete: false,
+    is_blocked: false,
     comment_count: 0,
     ...overrides,
   };

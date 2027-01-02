@@ -288,6 +288,7 @@ function buildSortSamples(locale: Locale): Task[] {
     position: item.number,
     priority: "none",
     label_ids: [],
+    is_blocked: false,
     description: null,
     parent_id: null,
   }));

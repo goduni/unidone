@@ -58,6 +58,7 @@ const tasks = [
   priority: "none",
   label_ids: [],
   is_complete: t.number === 9,
+  is_blocked: false,
   parent_id: null,
   description: t.number !== 7 ? "Обзор & план" : null,
 }));

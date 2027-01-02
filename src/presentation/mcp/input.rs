@@ -7,9 +7,9 @@ pub(super) mod members;
 pub(super) mod projects;
 pub(super) mod spaces;
 pub(super) mod tasks;
+use crate::application::field::{Field, specified};
 use crate::application::moment::Moment;
-use crate::application::tasks::DeadlineScope;
-use crate::presentation::task_changes::TaskChanges;
+use crate::application::tasks::{ColumnMove, DeadlineScope, DependencyEdits, EditTask};
 use crate::{LabelColor, TaskPriority};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -71,7 +71,79 @@ pub(super) struct Update {
     pub space_id: Uuid,
     pub task_key: String,
     /// Supply changed fields only. Null clears the description or assignee.
-    pub changes: TaskChanges,
+    pub changes: McpTaskChanges,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct McpTaskChanges {
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "String")]
+    title: Field<String>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "Option<String>")]
+    due_at: Field<Option<Moment>>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "Option<String>")]
+    description: Field<Option<String>>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "Option<Uuid>")]
+    assignee_id: Field<Option<Uuid>>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "Uuid")]
+    column_id: Field<Uuid>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "u64")]
+    position: Field<u64>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "TaskPriority")]
+    priority: Field<TaskPriority>,
+    #[serde(default, deserialize_with = "specified")]
+    #[schemars(with = "Vec<Uuid>")]
+    label_ids: Field<Vec<Uuid>>,
+    /// Task keys in this project that block this task, for example `["WEB-1"]`.
+    #[serde(default)]
+    add_blocked_by: Vec<String>,
+    /// Blocker task keys to unlink from this task.
+    #[serde(default)]
+    remove_blocked_by: Vec<String>,
+    /// Task keys in this project that are blocked by this task.
+    #[serde(default)]
+    add_blocks: Vec<String>,
+    /// Downstream task keys no longer blocked by this task.
+    #[serde(default)]
+    remove_blocks: Vec<String>,
+}
+
+pub(super) struct DependencyKeys {
+    pub add_blocked_by: Vec<String>,
+    pub remove_blocked_by: Vec<String>,
+    pub add_blocks: Vec<String>,
+    pub remove_blocks: Vec<String>,
+}
+
+impl McpTaskChanges {
+    pub(super) fn into_parts(self) -> (EditTask, DependencyKeys) {
+        let edit = EditTask {
+            title: self.title,
+            due_at: self.due_at,
+            description: self.description,
+            assignee_id: self.assignee_id,
+            column_id: self.column_id,
+            column_move: ColumnMove::Same,
+            position: self.position,
+            priority: self.priority,
+            label_ids: self.label_ids,
+            dependencies: DependencyEdits::default(),
+        };
+        let keys = DependencyKeys {
+            add_blocked_by: self.add_blocked_by,
+            remove_blocked_by: self.remove_blocked_by,
+            add_blocks: self.add_blocks,
+            remove_blocks: self.remove_blocks,
+        };
+        (edit, keys)
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]

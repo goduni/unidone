@@ -136,6 +136,11 @@ function problemByCode(code: string): string | null {
         "Для управления шаблонами колонок нужны права администратора пространства или активного проекта.",
         "Managing column templates requires a space administrator or active project administrator role.",
       );
+    case "dependency_cycle":
+      return tr(
+        "Невозможно добавить зависимость: это создаст цикл между задачами.",
+        "Cannot add this dependency: it would create a cycle between tasks.",
+      );
     default:
       return null;
   }

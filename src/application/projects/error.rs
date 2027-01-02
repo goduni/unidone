@@ -13,6 +13,8 @@ pub(crate) enum ProjectFailure {
     ProjectUnavailable,
     #[error("Task unavailable in this project. Check the task identifier.")]
     TaskUnavailable,
+    #[error("Adding this dependency would create a cycle between tasks.")]
+    DependencyCycle,
     #[error("Board unavailable in this project. Check the board ID.")]
     BoardUnavailable,
     #[error("Column unavailable in this project. Check the column ID.")]

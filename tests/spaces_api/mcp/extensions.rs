@@ -40,6 +40,69 @@ async fn mcp_bulk_edit_activity_and_comment_reactions() {
     verify_activity_and_reactions(&agent, &space_id, &keys[0]).await;
 }
 
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database"]
+async fn mcp_task_dependencies_cycle_check_and_unblocking() {
+    let agent = Agent::connect().await;
+    let space_id = create_space(&agent).await;
+    let scope = json!({"space_id": space_id, "project_key": "OPS"});
+    let context = setup_project_with_columns(&agent, &scope).await;
+    let keys = create_two_tasks(&agent, &scope, &context).await;
+    let done_col = &context["boards"][0]["columns"][1]["column_id"];
+    verify_mcp_dependency_flow(&agent, &scope, &keys, done_col).await;
+    verify_mcp_dependency_errors(&agent, &scope, &keys).await;
+}
+
+async fn verify_mcp_dependency_flow(
+    agent: &Agent,
+    scope: &Value,
+    keys: &[String; 2],
+    done_col: &Value,
+) {
+    let task_two = json!({"space_id": scope["space_id"], "task_key": keys[1]});
+    let link = json!({"changes": {"add_blocked_by": [&keys[0]]}});
+    let linked = agent.invoke("update_task", &task_two, link).await;
+    assert_eq!(linked["is_blocked"], true);
+    assert_eq!(linked["blocked_by"][0]["reference"], keys[0]);
+    let found = agent
+        .invoke("search_tasks", scope, json!({"query": "Second"}))
+        .await;
+    assert_eq!(found["tasks"][0]["is_blocked"], true);
+    verify_mcp_unblock_and_reverse(agent, scope, keys, done_col).await;
+}
+
+async fn verify_mcp_unblock_and_reverse(
+    agent: &Agent,
+    scope: &Value,
+    keys: &[String; 2],
+    done_col: &Value,
+) {
+    let task_one = json!({"space_id": scope["space_id"], "task_key": keys[0]});
+    let task_two = json!({"space_id": scope["space_id"], "task_key": keys[1]});
+    let complete = json!({"changes": {"column_id": done_col}});
+    let _ = agent.invoke("update_task", &task_one, complete).await;
+    let unblocked = agent.success("get_task", task_two.clone()).await;
+    assert_eq!(unblocked["is_blocked"], false);
+    assert_eq!(unblocked["blocked_by"][0]["is_complete"], true);
+    let reverse = json!({"changes": {"remove_blocked_by": [&keys[0]], "add_blocks": [&keys[0]]}});
+    let reversed = agent.invoke("update_task", &task_two, reverse).await;
+    assert_eq!(reversed["blocked_by"], json!([]));
+    assert_eq!(reversed["blocks"][0]["reference"], keys[0]);
+}
+
+async fn verify_mcp_dependency_errors(agent: &Agent, scope: &Value, keys: &[String; 2]) {
+    let task_two = json!({"space_id": scope["space_id"], "task_key": keys[1]});
+    for (dep_key, expected_code) in [
+        (keys[0].as_str(), "dependency_cycle"),
+        ("OTHER-1", "task_project_mismatch"),
+    ] {
+        let req = with(&task_two, json!({"changes": {"add_blocked_by": [dep_key]}}));
+        let reply = agent.call("update_task", req).await;
+        assert_eq!(reply["isError"], true);
+        assert_eq!(reply["structuredContent"]["code"], expected_code);
+    }
+}
+
 async fn create_space(agent: &Agent) -> Value {
     let req = json!({"operation": "create", "name": "Ops"});
     agent.success("manage_space", req).await["space_id"].clone()

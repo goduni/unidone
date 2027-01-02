@@ -2,7 +2,7 @@ use crate::TaskPriority;
 use crate::application::field::{Field, specified};
 use crate::application::moment::Moment;
 use crate::application::projects::ProjectFailure;
-use crate::application::tasks::{BulkLabelEdit, ColumnMove, EditTask};
+use crate::application::tasks::{BulkLabelEdit, ColumnMove, DependencyEdits, EditTask};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -47,6 +47,7 @@ impl TaskChanges {
             position: self.position,
             priority: self.priority,
             label_ids: self.label_ids,
+            dependencies: DependencyEdits::default(),
         }
     }
 }

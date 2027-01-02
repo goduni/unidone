@@ -42,6 +42,38 @@ pub(crate) struct EditTask {
     pub position: Field<u64>,
     pub priority: Field<TaskPriority>,
     pub label_ids: Field<Vec<Uuid>>,
+    pub dependencies: DependencyEdits,
+}
+
+#[derive(Default)]
+pub(crate) struct DependencyEdits {
+    pub add_blocked_by: Vec<Uuid>,
+    pub remove_blocked_by: Vec<Uuid>,
+    pub add_blocks: Vec<Uuid>,
+    pub remove_blocks: Vec<Uuid>,
+}
+
+impl DependencyEdits {
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.add_blocked_by.is_empty()
+            && self.remove_blocked_by.is_empty()
+            && self.add_blocks.is_empty()
+            && self.remove_blocks.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, sqlx::FromRow)]
+pub(crate) struct TaskDependencySummary {
+    pub id: Uuid,
+    pub reference: String,
+    pub title: String,
+    pub is_complete: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, JsonSchema)]
+pub(crate) struct TaskDependencies {
+    pub blocked_by: Vec<TaskDependencySummary>,
+    pub blocks: Vec<TaskDependencySummary>,
 }
 
 impl EditTask {
@@ -210,6 +242,7 @@ pub(crate) struct TaskView {
     pub created_at: SystemTime,
     pub work: TaskWork,
     pub is_complete: bool,
+    pub is_blocked: bool,
     pub comment_count: i64,
     pub label_ids: Vec<Uuid>,
 }

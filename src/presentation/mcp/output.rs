@@ -9,7 +9,9 @@ use crate::application::comments::CommentReaction;
 use crate::application::moment::Moment;
 use crate::application::oauth::McpAccess;
 use crate::application::projects::ColumnBatchOutcome;
-use crate::application::tasks::{DeadlineTask, DeadlineTaskList, SearchHit};
+use crate::application::tasks::{
+    DeadlineTask, DeadlineTaskList, SearchHit, TaskDependencies, TaskDependencySummary,
+};
 use crate::application::{projects, spaces};
 use crate::{
     Board, Completion, ProjectLabel, TaskPriority,
@@ -135,6 +137,7 @@ pub(super) struct Summary {
     priority: TaskPriority,
     label_ids: Vec<Uuid>,
     is_complete: bool,
+    is_blocked: bool,
     assignee_id: Option<Uuid>,
 }
 #[derive(Serialize, JsonSchema)]
@@ -149,6 +152,8 @@ pub(super) struct Task {
     #[serde(with = "time::serde::rfc3339")]
     #[schemars(with = "String")]
     updated_at: OffsetDateTime,
+    blocked_by: Vec<TaskDependencySummary>,
+    blocks: Vec<TaskDependencySummary>,
     #[serde(flatten)]
     summary: Summary,
 }
@@ -164,12 +169,13 @@ impl From<TaskView> for Summary {
             priority: task.work.priority,
             label_ids: task.label_ids,
             is_complete: task.is_complete,
+            is_blocked: task.is_blocked,
             assignee_id: task.work.assignee_id,
         }
     }
 }
-impl From<TaskView> for Task {
-    fn from(mut task: TaskView) -> Self {
+impl Task {
+    pub(super) fn with_dependencies(mut task: TaskView, dependencies: TaskDependencies) -> Self {
         Self {
             comment_count: task.comment_count,
             description: task.work.description.take(),
@@ -177,6 +183,8 @@ impl From<TaskView> for Task {
             created_by: task.created_by,
             created_at: task.created_at.into(),
             updated_at: task.work.updated_at.into(),
+            blocked_by: dependencies.blocked_by,
+            blocks: dependencies.blocks,
             summary: task.into(),
         }
     }
@@ -381,6 +389,7 @@ pub(super) struct SpaceTaskHit {
     project_key: String,
     project_name: String,
     title: String,
+    is_blocked: bool,
 }
 
 impl From<SearchHit> for SpaceTaskHit {
@@ -391,6 +400,7 @@ impl From<SearchHit> for SpaceTaskHit {
             project_key,
             project_name: hit.project_name,
             title: hit.title,
+            is_blocked: hit.is_blocked,
         }
     }
 }

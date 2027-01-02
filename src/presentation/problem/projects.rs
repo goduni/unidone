@@ -78,6 +78,7 @@ const fn classification(failure: &ProjectFailure) -> Classification {
         Failure::SpaceUnavailable => (MISSING, "space_not_found", Some("space_id")),
         Failure::ProjectUnavailable => (MISSING, "project_not_found", None),
         Failure::TaskUnavailable => (MISSING, "task_not_found", None),
+        Failure::DependencyCycle => (CONFLICT, "dependency_cycle", None),
         Failure::BoardUnavailable => (MISSING, "board_not_found", Some("board_id")),
         Failure::ColumnUnavailable => (MISSING, "column_not_found", Some("column_id")),
         Failure::LabelUnavailable => (MISSING, "label_not_found", Some("label_id")),

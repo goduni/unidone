@@ -19,7 +19,10 @@ use crate::application::{
     oauth::{MANAGE, McpAccess, McpActor, SCOPE},
     projects::{ProjectAccess, ProjectFailure},
     spaces::SpaceAccess,
-    tasks::{CreateTask, HitSearch, SEARCH_PAGE_SIZE, TaskKey, TaskSearch, TaskView},
+    tasks::{
+        CreateTask, DependencyEdits, HitSearch, SEARCH_PAGE_SIZE, TaskDependencies, TaskIds,
+        TaskKey, TaskSearch, TaskView,
+    },
 };
 use crate::infrastructure::postgres::admin::PgAdmin;
 use rmcp::{Json, handler::server::wrapper::Parameters, model::MetaObject, tool, tool_router};
@@ -96,6 +99,55 @@ impl Tracker {
             .await
             .map_err(parent_error)?;
         Ok(Some(task.id))
+    }
+
+    async fn resolve_dependency_keys(
+        &self,
+        project: (ProjectAccess, &str),
+        field: &'static str,
+        keys: &[String],
+    ) -> Result<TaskIds, Problem> {
+        let (access, project_key) = project;
+        let mut ids = Vec::with_capacity(keys.len());
+        for raw in keys {
+            let TaskKey {
+                project: key_project,
+                number,
+            } = TaskKey::parse(raw, field)?;
+            if !key_project.eq_ignore_ascii_case(project_key) {
+                return Err(Problem::invalid(
+                    "task_project_mismatch",
+                    field,
+                    "Choose dependency tasks in the same project.",
+                ));
+            }
+            let target = self.stores.tasks.by_number(access, number).await?;
+            ids.push(target.id);
+        }
+        Ok(ids)
+    }
+
+    async fn resolve_dependencies(
+        &self,
+        access: ProjectAccess,
+        project_key: &str,
+        keys: input::DependencyKeys,
+    ) -> Result<DependencyEdits, Problem> {
+        let scope = (access, project_key);
+        Ok(DependencyEdits {
+            add_blocked_by: self
+                .resolve_dependency_keys(scope, "add_blocked_by", &keys.add_blocked_by)
+                .await?,
+            remove_blocked_by: self
+                .resolve_dependency_keys(scope, "remove_blocked_by", &keys.remove_blocked_by)
+                .await?,
+            add_blocks: self
+                .resolve_dependency_keys(scope, "add_blocks", &keys.add_blocks)
+                .await?,
+            remove_blocks: self
+                .resolve_dependency_keys(scope, "remove_blocks", &keys.remove_blocks)
+                .await?,
+        })
     }
 
     #[tool(
@@ -273,15 +325,16 @@ impl Tracker {
     #[tool(
         meta = protection(),
         name = "get_task",
-        description = "Read one task by its key, for example WEB-42.",
+        description = "Read one task by its key (for example WEB-42), including its blocked_by and blocks dependencies.",
         annotations(read_only_hint = true)
     )]
     async fn read_task(
         &self,
         Parameters(input): Parameters<input::TaskLookup>,
     ) -> Result<Json<output::Task>, Problem> {
-        let (_, task) = self.task(input.space_id, &input.task_key).await?;
-        Ok(Json(task.into()))
+        let (access, task) = self.task(input.space_id, &input.task_key).await?;
+        let dependencies = self.stores.tasks.dependencies(access, task.id).await?;
+        Ok(Json(output::Task::with_dependencies(task, dependencies)))
     }
 
     #[tool(
@@ -315,25 +368,33 @@ impl Tracker {
                 },
             )
             .await?;
-        Ok(Json(task.into()))
+        Ok(Json(output::Task::with_dependencies(
+            task,
+            TaskDependencies::default(),
+        )))
     }
 
     #[tool(
         meta = protection(),
         name = "update_task",
-        description = "Edit a task by key. Set column_id to move it within its board, including completion or reopening. Omitted fields are preserved."
+        description = "Edit a task by key. Set column_id to move it within its board, including completion or reopening, or use add_blocked_by/remove_blocked_by/add_blocks/remove_blocks to manage task dependencies. Omitted fields are preserved."
     )]
     async fn edit_task(
         &self,
         Parameters(input): Parameters<input::Update>,
     ) -> Result<Json<output::Task>, Problem> {
+        let TaskKey {
+            project: project_key,
+            ..
+        } = TaskKey::parse(&input.task_key, "task_key")?;
         let (access, task) = self.task(input.space_id, &input.task_key).await?;
-        let updated = self
-            .stores
-            .tasks
-            .edit(access, task.id, input.changes.into_command())
+        let (mut command, dep_keys) = input.changes.into_parts();
+        command.dependencies = self
+            .resolve_dependencies(access, project_key, dep_keys)
             .await?;
-        Ok(Json(updated.into()))
+        let updated = self.stores.tasks.edit(access, task.id, command).await?;
+        let dependencies = self.stores.tasks.dependencies(access, updated.id).await?;
+        Ok(Json(output::Task::with_dependencies(updated, dependencies)))
     }
 }
 

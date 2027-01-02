@@ -35,8 +35,27 @@ const taskFields = {
   assignee_id: nullable(str),
   due_at: nullable(timestamp),
   is_complete: bool,
+  is_blocked: bool,
 };
+export const taskDependency = object({
+  id: str,
+  reference: str,
+  title: str,
+  is_complete: bool,
+});
+export type TaskDependency = ReturnType<typeof taskDependency>;
+export const taskDependencies = object({
+  blocked_by: list(taskDependency),
+  blocks: list(taskDependency),
+});
 export const task = object({ ...taskFields, description: nullable(str) });
+export const taskDetail = object({
+  ...taskFields,
+  description: nullable(str),
+  blocked_by: list(taskDependency),
+  blocks: list(taskDependency),
+});
+export type TaskDetail = ReturnType<typeof taskDetail>;
 export type TaskSummary = Omit<ReturnType<typeof task>, "description">;
 export const boardTask = object({
   ...taskFields,
@@ -61,6 +80,30 @@ export type TaskPatch = Partial<
 
 export function patchTask(project: string, taskId: string, changes: TaskPatch) {
   return write("/api" + project + "/tasks/" + taskId, "PATCH", changes);
+}
+
+export async function addTaskDependency(
+  project: string,
+  blockedId: string,
+  blockerId: string,
+) {
+  const response = await write(
+    "/api" + project + "/tasks/" + blockedId + "/dependencies",
+    "POST",
+    { blocker_id: blockerId },
+  );
+  return taskDependencies(response);
+}
+
+export function removeTaskDependency(
+  project: string,
+  blockedId: string,
+  blockerId: string,
+) {
+  return write(
+    "/api" + project + "/tasks/" + blockedId + "/dependencies/" + blockerId,
+    "DELETE",
+  );
 }
 
 export function moveTask(

@@ -1,9 +1,26 @@
-import { useLocale } from "../../shared/i18n";
+import { useLocale, useTr } from "../../shared/i18n";
 import {
   priorityLabel,
   type ProjectLabel,
   type TaskPriority,
 } from "../../shared/labels";
+import { Icon } from "../../shared/ui";
+
+export function BlockedBadge() {
+  const { tr } = useTr();
+  return (
+    <span
+      className="blocked-badge"
+      title={tr(
+        "Есть незавершённые блокирующие задачи",
+        "Blocked by open dependencies",
+      )}
+    >
+      <Icon name="blocked" size={11} />
+      {tr("Заблокирована", "Blocked")}
+    </span>
+  );
+}
 
 export function PriorityBadge({ priority }: { priority: TaskPriority }) {
   const locale = useLocale();

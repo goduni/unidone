@@ -28,11 +28,21 @@ task_label_lists AS (
     FROM task_labels tl
     JOIN board_tasks bt ON bt.id = tl.task_id
     GROUP BY tl.task_id
+),
+blocked_tasks AS (
+    SELECT DISTINCT d.blocked_id AS task_id
+    FROM task_dependencies d
+    JOIN board_tasks bt ON bt.id = d.blocked_id
+    JOIN tasks blocker ON blocker.project_id = d.project_id AND blocker.id = d.blocker_id
+    JOIN board_columns bc ON bc.board_id = blocker.board_id AND bc.id = blocker.column_id
+    WHERE d.project_id = $1
+      AND NOT bc.is_complete
 )
 SELECT bt.id, bt.title, bt.reference, bt.number, bt.board_id, bt.column_id,
        bt.position, bt.priority,
        COALESCE(tl.label_ids, '{}') AS label_ids,
        bt.parent_id, bt.assignee_id, bt.due_at, bt.is_complete,
+       (bl.task_id IS NOT NULL) AS is_blocked,
        COALESCE(cc.total, 0) AS comment_count,
        COALESCE(ch.total, 0) AS child_count,
        cover.id AS cover_id, cover.file_name AS cover_name
@@ -40,6 +50,7 @@ FROM board_tasks bt
 LEFT JOIN comment_counts cc ON cc.task_id = bt.id
 LEFT JOIN child_counts ch ON ch.task_id = bt.id
 LEFT JOIN task_label_lists tl ON tl.task_id = bt.id
+LEFT JOIN blocked_tasks bl ON bl.task_id = bt.id
 LEFT JOIN LATERAL (
     SELECT id, file_name
     FROM task_attachments
