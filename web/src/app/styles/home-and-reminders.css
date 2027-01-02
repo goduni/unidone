@@ -22,9 +22,17 @@
 }
 .section-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   min-height: 26px;
+}
+.calendar-feed-link {
+  font-size: var(--type-meta);
+  min-height: 28px;
+  padding: 4px 8px;
+  gap: 5px;
+  white-space: nowrap;
 }
 .section-title small {
   font-weight: 400;

@@ -161,6 +161,11 @@ for (const [scenario, name, expected] of [
     "outgoing webhooks can be created, revealed once, tested, rotated, edited, and deleted without Telegram",
     "ok",
   ],
+  [
+    "calendar-feed",
+    "calendar .ics feed can be generated, configured, rotated, and revoked",
+    "ok",
+  ],
 ] as const)
   test.skipIf(!chrome)(
     name,

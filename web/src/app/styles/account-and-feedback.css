@@ -10,6 +10,55 @@
   font-size: var(--type-meta);
   line-height: 1.45;
 }
+.calendar-feed-panel {
+  display: grid;
+  gap: var(--space-3);
+}
+.calendar-feed-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+.calendar-feed-meta small {
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+.calendar-feed-controls {
+  display: grid;
+  gap: var(--space-2);
+}
+.calendar-feed-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--type-control);
+}
+.calendar-feed-scope-row .scope-toggle {
+  margin-inline-start: 0;
+}
+.calendar-feed-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-control);
+  cursor: pointer;
+}
+.calendar-feed-check input {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.calendar-feed-secret input {
+  width: 100%;
+  font-family: var(--font-code);
+  font-size: var(--type-meta);
+}
+.calendar-feed-actions {
+  margin-top: 2px;
+}
 .bot-badge {
   display: inline-flex;
   align-items: center;

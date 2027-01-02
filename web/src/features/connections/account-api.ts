@@ -589,3 +589,85 @@ export const listManageableProjects = (spaceId: string, signal?: AbortSignal) =>
     .then((projects) =>
       projects.filter((p) => !p.archived_at && p.role === "administrator"),
     );
+
+// --- Revocable iCalendar (.ics) Feed ---
+
+const calendarFeedScope = oneOf("mine", "all");
+
+export type CalendarFeedScope = ReturnType<typeof calendarFeedScope>;
+
+const calendarFeedStatus = object({
+  id,
+  scope: calendarFeedScope,
+  include_reminders: bool,
+  created_at: timestamp,
+});
+
+const calendarFeedStatusResponse = object({
+  feed: nullable(calendarFeedStatus),
+});
+
+const updatedCalendarFeedResponse = object({
+  feed: calendarFeedStatus,
+});
+
+const issuedCalendarFeed = object({
+  feed: calendarFeedStatus,
+  token: str,
+  path: str,
+  url: nullable(str),
+});
+
+export type CalendarFeedStatus = ReturnType<typeof calendarFeedStatus>;
+export type IssuedCalendarFeed = ReturnType<typeof issuedCalendarFeed>;
+
+export function resolveCalendarFeedUrl(
+  issued: Pick<IssuedCalendarFeed, "path" | "url">,
+  origin: string,
+): string {
+  if (issued.url) return issued.url;
+  const cleanOrigin = origin.replace(/\/+$/u, "");
+  return `${cleanOrigin}${issued.path}`;
+}
+
+export const getCalendarFeed = (account: string, signal?: AbortSignal) =>
+  api("/api/calendar/feed", {
+    headers: { "X-Unidone-Account": account },
+    ...(signal ? { signal } : {}),
+  })
+    .then(calendarFeedStatusResponse)
+    .then((response) => response.feed);
+
+export const issueCalendarFeed = (
+  account: string,
+  draft: { scope: CalendarFeedScope; include_reminders: boolean },
+) =>
+  api("/api/calendar/feed", {
+    method: "POST",
+    headers: {
+      "X-Unidone-Account": account,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(draft),
+  }).then(issuedCalendarFeed);
+
+export const updateCalendarFeed = (
+  account: string,
+  patch: { scope?: CalendarFeedScope; include_reminders?: boolean },
+) =>
+  api("/api/calendar/feed", {
+    method: "PATCH",
+    headers: {
+      "X-Unidone-Account": account,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(patch),
+  })
+    .then(updatedCalendarFeedResponse)
+    .then((response) => response.feed);
+
+export const revokeCalendarFeed = (account: string) =>
+  api("/api/calendar/feed", {
+    method: "DELETE",
+    headers: { "X-Unidone-Account": account },
+  });

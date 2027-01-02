@@ -4,6 +4,7 @@ use crate::{
         admin::RuntimeConfig,
         auth::{Auth, AuthError, RegistrationMode, SessionTtl},
         avatars::SharedAvatars,
+        calendar::{CalendarFeedService, CalendarFeedStore},
         events::LiveHub,
         mailer::Mailer,
         shutdown::Shutdown,
@@ -17,6 +18,7 @@ use crate::{
             admin::PgAdmin,
             attachments::{AttachmentConfig, PgAttachments},
             avatars::PgAvatars,
+            calendar::PgCalendarFeed,
             notifications::PgInbox,
             oauth::PgOAuth,
             projects::PgProjects,
@@ -223,6 +225,7 @@ impl ApiRuntime {
     ) -> ServerResult<Router<Auth>> {
         let push = self.web_push(host).await?;
         let channels = self.notification_channels(host)?;
+        let calendar = self.calendar_feed(host);
         let events = EventsState {
             pool: self.pool.clone(),
             hub: self.hub.clone(),
@@ -230,8 +233,14 @@ impl ApiRuntime {
         };
         Ok(
             workspace_routes(self.stores.clone(), push, channels, events)
+                .merge(http::calendar_routes(calendar))
                 .merge(http::admin_routes(admin)),
         )
+    }
+    fn calendar_feed(&self, mcp_host: Option<&str>) -> CalendarFeedService {
+        let public_base = normalize_public_base(push_public_host(mcp_host).as_deref());
+        let store: Arc<dyn CalendarFeedStore> = Arc::new(PgCalendarFeed::new(self.pool.clone()));
+        CalendarFeedService::new(store, public_base)
     }
 }
 
