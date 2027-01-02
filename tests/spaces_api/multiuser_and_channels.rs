@@ -284,16 +284,65 @@ async fn webhook_channels_crud_secret_rotation_ssrf_and_permissions() {
     let project_id = extract_id(&project_path);
 
     assert_webhook_ssrf_rejected(&owner, space_id).await;
+    assert_webhook_timeout_bounds(&owner, space_id).await;
     let (first_id, initial_secret) = create_two_webhooks(&owner, space_id, project_id).await;
     assert_webhook_secret_masked_in_list(&owner, space_id, project_id, &initial_secret).await;
     assert_webhook_permissions(&outsider, space_id, &first_id).await;
     assert_webhook_edit_and_rotate(&owner, &first_id, &initial_secret).await;
     let first_uuid = Uuid::parse_str(&first_id).expect("uuid");
     assert_channel_outbox(&owner, &project_path, first_uuid).await;
+    assert_webhook_per_scope_cap(&owner, space_id).await;
     assert_eq!(
         owner.delete(&format!("/api/channels/{first_id}")).await,
         204
     );
+}
+
+fn webhook_timeout_body(space_id: Uuid, timeout_secs: u64) -> serde_json::Value {
+    json!({
+        "kind": "webhook", "label": "Timeout Hook",
+        "url": "https://hooks.example.com/timeout",
+        "timeout_secs": timeout_secs, "space_id": space_id,
+    })
+}
+
+async fn assert_webhook_timeout_bounds(owner: &Client, space_id: Uuid) {
+    for invalid in [0_u64, 16_u64, 30_u64] {
+        let body = webhook_timeout_body(space_id, invalid);
+        let status = owner.request("POST", "/api/channels", body).await.status();
+        assert_eq!(status, 422, "expected 422 for timeout_secs={invalid}");
+    }
+    let valid = owner
+        .request("POST", "/api/channels", webhook_timeout_body(space_id, 15))
+        .await;
+    let created = json_response(valid, 201).await;
+    let created_id = created["id"].as_str().expect("created id");
+    assert_eq!(created["metadata"]["timeout_secs"], 15);
+    assert_eq!(
+        owner.delete(&format!("/api/channels/{created_id}")).await,
+        204
+    );
+}
+
+async fn assert_webhook_per_scope_cap(owner: &Client, space_id: Uuid) {
+    let mut created_ids = Vec::new();
+    for idx in 0..10_usize {
+        let label = format!("Cap Hook {idx}");
+        let created = create_webhook(owner, &label, Some(space_id), None).await;
+        created_ids.push(created["id"].as_str().expect("id").to_owned());
+    }
+    let overflow = json!({
+        "kind": "webhook", "label": "Overflow Hook",
+        "url": "https://hooks.example.com/overflow", "space_id": space_id,
+    });
+    let status = owner
+        .request("POST", "/api/channels", overflow)
+        .await
+        .status();
+    assert_eq!(status, 422, "11th webhook in same scope must be rejected");
+    for id in created_ids {
+        assert_eq!(owner.delete(&format!("/api/channels/{id}")).await, 204);
+    }
 }
 
 async fn create_two_webhooks(owner: &Client, space_id: Uuid, project_id: Uuid) -> (String, String) {

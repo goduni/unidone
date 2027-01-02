@@ -25,6 +25,7 @@ type StoredChannel = {
 };
 
 let channels: StoredChannel[] = [];
+let listCalls = 0;
 let rotatedCalls = 0;
 let testedCalls = 0;
 
@@ -48,6 +49,7 @@ browser.fetch = async (input, init) => {
     ]);
   }
   if (url === "/api/channels" && method === "GET") {
+    listCalls++;
     return Response.json(channels);
   }
   if (url === "/api/channels" && method === "POST") {
@@ -168,17 +170,24 @@ async function check() {
   setInput(nameInput, "CI Deploy");
   setInput(urlInput, "https://hooks.example.com/unidone");
   button("Задачи", picker)!.click();
+  const listsBeforeCreate = listCalls;
   button("Создать вебхук", picker)!.click();
 
   await waitFor(
     () => picker.textContent.includes("whsec_aaaa1234"),
     "initial one-time signing secret missing",
   );
+  if (listCalls !== listsBeforeCreate) {
+    throw Error(
+      "must not reload channel list before user closes secret dialog",
+    );
+  }
   button("Готово", picker)!.click();
   await waitFor(() => !modal(), "create dialog did not close");
 
   await waitFor(
     () =>
+      listCalls > listsBeforeCreate &&
       document.body.textContent.includes("CI Deploy") &&
       document.body.textContent.includes("whsec_…1234") &&
       !document.body.textContent.includes("whsec_aaaa1234"),
@@ -195,6 +204,7 @@ async function check() {
 
   button("Настройки канала CI Deploy")!.click();
   const settings = await waitFor(modal, "settings dialog missing");
+  const listsBeforeRotate = listCalls;
   button("Обновить секрет", settings)!.click();
   (
     await waitFor(
@@ -208,11 +218,24 @@ async function check() {
       settings.textContent.includes("whsec_rotated_secret_9999"),
     "rotated secret missing",
   );
+  if (listCalls !== listsBeforeRotate) {
+    throw Error("must not reload channel list while rotated secret is open");
+  }
+  button("Готово", settings)!.click();
+  await waitFor(
+    () =>
+      !modal() &&
+      listCalls > listsBeforeRotate &&
+      document.body.textContent.includes("whsec_…9999"),
+    "card did not reload with rotated secret hint after closing settings",
+  );
 
+  button("Настройки канала CI Deploy")!.click();
+  const editDialog = await waitFor(modal, "edit settings dialog missing");
   const editUrl =
-    settings.querySelector<HTMLInputElement>('input[type="url"]')!;
+    editDialog.querySelector<HTMLInputElement>('input[type="url"]')!;
   setInput(editUrl, "https://hooks.example.com/v2");
-  button("Сохранить", settings)!.click();
+  button("Сохранить", editDialog)!.click();
   await waitFor(
     () =>
       !modal() && document.body.textContent.includes("hooks.example.com/v2"),

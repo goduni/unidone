@@ -1,9 +1,15 @@
 use crate::application::channels::ChannelError;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use tokio::net::lookup_host;
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    time::Duration,
+};
+use tokio::{net::lookup_host, time::timeout};
 use url::{Host, Url};
 
 const MAX_URL_LENGTH: usize = 2048;
+const MIN_DNS_TIMEOUT_SECS: u64 = 1;
+const MAX_DNS_TIMEOUT_SECS: u64 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HttpSchemePolicy {
@@ -133,6 +139,7 @@ fn is_blocked_hostname(domain: &str) -> bool {
 pub(super) async fn resolve_safe_destination(
     parsed: &Url,
     policy: WebhookPolicy,
+    timeout_secs: u64,
 ) -> Result<ResolvedDestination, ResolveFailure> {
     let port = parsed
         .port_or_known_default()
@@ -143,7 +150,7 @@ pub(super) async fn resolve_safe_destination(
     match host {
         Host::Ipv4(addr) => verify_ip_literal(IpAddr::V4(addr), policy),
         Host::Ipv6(addr) => verify_ip_literal(IpAddr::V6(addr), policy),
-        Host::Domain(domain) => resolve_and_pin_domain(domain, port, policy).await,
+        Host::Domain(domain) => resolve_and_pin_domain(domain, port, policy, timeout_secs).await,
     }
 }
 
@@ -163,17 +170,38 @@ async fn resolve_and_pin_domain(
     domain: &str,
     port: u16,
     policy: WebhookPolicy,
+    timeout_secs: u64,
 ) -> Result<ResolvedDestination, ResolveFailure> {
     if policy.blocks_private_networks() && is_blocked_hostname(domain) {
         return Err(ResolveFailure::Blocked(
             "Webhook destination host is blocked by SSRF policy.",
         ));
     }
-    let resolved: Vec<SocketAddr> = lookup_host((domain, port))
-        .await
-        .map_err(|err| ResolveFailure::Transient(format!("DNS lookup failed: {err}")))?
-        .collect();
+    let resolved =
+        run_with_dns_timeout(dns_timeout(timeout_secs), lookup_host((domain, port))).await?;
     validate_resolved_addrs(domain, resolved, policy)
+}
+
+fn dns_timeout(timeout_secs: u64) -> Duration {
+    Duration::from_secs(timeout_secs.clamp(MIN_DNS_TIMEOUT_SECS, MAX_DNS_TIMEOUT_SECS))
+}
+
+async fn run_with_dns_timeout<Fut, Addrs>(
+    limit: Duration,
+    lookup: Fut,
+) -> Result<Vec<SocketAddr>, ResolveFailure>
+where
+    Fut: Future<Output = io::Result<Addrs>>,
+    Addrs: Iterator<Item = SocketAddr>,
+{
+    let Ok(outcome) = timeout(limit, lookup).await else {
+        return Err(ResolveFailure::Transient(String::from(
+            "Webhook DNS lookup timed out.",
+        )));
+    };
+    let addrs =
+        outcome.map_err(|err| ResolveFailure::Transient(format!("DNS lookup failed: {err}")))?;
+    Ok(addrs.collect())
 }
 
 fn validate_resolved_addrs(
@@ -205,12 +233,6 @@ pub(crate) const fn is_blocked_ip(ip: IpAddr) -> bool {
 }
 
 const fn is_blocked_v4(addr: Ipv4Addr) -> bool {
-    let octets = addr.octets();
-    let is_this_network = octets[0] == 0;
-    let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
-    let is_ietf_protocol = octets[0] == 192 && octets[1] == 0 && octets[2] == 0;
-    let is_benchmarking = octets[0] == 198 && (octets[1] & 0b1111_1110) == 18;
-    let is_reserved = octets[0] >= 240;
     addr.is_loopback()
         || addr.is_private()
         || addr.is_link_local()
@@ -218,9 +240,20 @@ const fn is_blocked_v4(addr: Ipv4Addr) -> bool {
         || addr.is_unspecified()
         || addr.is_broadcast()
         || addr.is_documentation()
-        || is_this_network
+        || is_special_v4_range(addr.octets())
+}
+
+const fn is_special_v4_range(octets: [u8; 4]) -> bool {
+    let is_this_network = octets[0] == 0;
+    let is_cgnat = octets[0] == 100 && (octets[1] & 0b1100_0000) == 64;
+    let is_ietf_protocol = octets[0] == 192 && octets[1] == 0 && octets[2] == 0;
+    let is_6to4_relay = octets[0] == 192 && octets[1] == 88 && octets[2] == 99;
+    let is_benchmarking = octets[0] == 198 && (octets[1] & 0b1111_1110) == 18;
+    let is_reserved = octets[0] >= 240;
+    is_this_network
         || is_cgnat
         || is_ietf_protocol
+        || is_6to4_relay
         || is_benchmarking
         || is_reserved
 }
@@ -260,29 +293,42 @@ const fn is_blocked_6to4(addr: Ipv6Addr) -> bool {
 }
 
 const fn is_special_v6_range(addr: Ipv6Addr) -> bool {
-    let segs = addr.segments();
-    let is_site_local = (segs[0] & 0xffc0) == 0xfec0;
-    let is_documentation = segs[0] == 0x2001 && segs[1] == 0x0db8;
-    let is_nat64 = segs[0] == 0x0064 && segs[1] == 0xff9b;
-    let is_teredo = segs[0] == 0x2001 && segs[1] == 0x0000;
     addr.is_loopback()
         || addr.is_unspecified()
         || addr.is_multicast()
         || addr.is_unique_local()
         || addr.is_unicast_link_local()
-        || is_site_local
+        || is_reserved_v6_prefix(addr.segments())
+}
+
+const fn is_reserved_v6_prefix(segs: [u16; 8]) -> bool {
+    let is_site_local = (segs[0] & 0xffc0) == 0xfec0;
+    let is_documentation = segs[0] == 0x2001 && segs[1] == 0x0db8;
+    let is_nat64_well_known = matches!(segs, [0x0064, 0xff9b, 0, 0, 0, 0, ..]);
+    let is_nat64_local = matches!(segs, [0x0064, 0xff9b, 0x0001, ..]);
+    let is_discard = matches!(segs, [0x0100, 0, 0, 0, ..]);
+    let is_ietf_protocol = segs[0] == 0x2001 && (segs[1] & 0xfe00) == 0;
+    let is_ipv4_translated = matches!(segs, [0, 0, 0, 0, 0xffff, 0, ..]);
+    is_site_local
         || is_documentation
-        || is_nat64
-        || is_teredo
+        || is_nat64_well_known
+        || is_nat64_local
+        || is_discard
+        || is_ietf_protocol
+        || is_ipv4_translated
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        HttpSchemePolicy, NetworkPolicy, ResolveFailure, WebhookPolicy, is_blocked_ip,
-        validate_resolved_addrs, validate_webhook_url,
+        HttpSchemePolicy, NetworkPolicy, ResolveFailure, WebhookPolicy, dns_timeout, is_blocked_ip,
+        run_with_dns_timeout, validate_resolved_addrs, validate_webhook_url,
     };
-    use std::net::{IpAddr, SocketAddr};
+    use std::{
+        future, io, iter,
+        net::{IpAddr, SocketAddr},
+        time::Duration,
+    };
 
     fn assert_all_blocked(addresses: &[&str]) {
         for raw in addresses {
@@ -300,6 +346,7 @@ mod tests {
             "172.16.0.1",
             "172.31.255.254",
             "192.168.1.1",
+            "192.88.99.1",
             "169.254.169.254",
             "100.64.0.1",
             "0.0.0.0",
@@ -320,8 +367,13 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
             "::ffff:10.0.0.5",
+            "::ffff:0:127.0.0.1",
             "2002:7f00:0001::1",
             "64:ff9b::169.254.169.254",
+            "64:ff9b:1::1",
+            "100::1",
+            "2001:0002::1",
+            "2001:01ff::1",
         ]);
     }
 
@@ -332,6 +384,7 @@ mod tests {
             "8.8.8.8",
             "93.184.216.34",
             "2606:2800:220:1:248:1893:25c8:1946",
+            "2001:4860:4860::8888",
         ];
         for raw in allowed {
             let parsed: IpAddr = raw.parse().expect("valid ip literal");
@@ -402,5 +455,22 @@ mod tests {
                 .is_ok(),
             "pure public DNS response must succeed"
         );
+    }
+
+    #[tokio::test]
+    async fn dns_timeout_clamps_and_maps_stalled_lookup_to_transient() {
+        assert_eq!(dns_timeout(0), Duration::from_secs(1));
+        assert_eq!(dns_timeout(3), Duration::from_secs(3));
+        assert_eq!(dns_timeout(15), Duration::from_secs(5));
+        let stalled = future::pending::<io::Result<iter::Empty<SocketAddr>>>();
+        let outcome = run_with_dns_timeout(Duration::from_millis(10), stalled).await;
+        match outcome {
+            Err(ResolveFailure::Transient(reason)) => {
+                assert_eq!(reason, "Webhook DNS lookup timed out.");
+            }
+            Ok(_) | Err(ResolveFailure::Blocked(_)) => {
+                panic!("expected transient timeout failure");
+            }
+        }
     }
 }

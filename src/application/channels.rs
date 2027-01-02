@@ -11,7 +11,8 @@ pub(crate) const EVENT_CATEGORIES: [&str; 5] =
     ["tasks", "comments", "deadlines", "team", "reminders"];
 pub(crate) const DEFAULT_WEBHOOK_TIMEOUT_SECS: u64 = 10;
 pub(crate) const MIN_WEBHOOK_TIMEOUT_SECS: u64 = 1;
-pub(crate) const MAX_WEBHOOK_TIMEOUT_SECS: u64 = 30;
+pub(crate) const MAX_WEBHOOK_TIMEOUT_SECS: u64 = 15;
+pub(crate) const MAX_WEBHOOKS_PER_SCOPE: i64 = 10;
 
 const fn default_webhook_timeout_secs() -> u64 {
     DEFAULT_WEBHOOK_TIMEOUT_SECS
@@ -331,7 +332,7 @@ pub(crate) const fn validate_webhook_timeout(secs: u64) -> Result<u64, ChannelEr
     if secs < MIN_WEBHOOK_TIMEOUT_SECS || secs > MAX_WEBHOOK_TIMEOUT_SECS {
         return Err(ChannelError::InvalidInput(
             "timeout_secs",
-            "Webhook timeout must be between 1 and 30 seconds.",
+            "Webhook timeout must be between 1 and 15 seconds.",
         ));
     }
     Ok(secs)
@@ -423,4 +424,23 @@ fn non_empty_detail<'json>(details: &'json Value, key: &str) -> Option<&'json st
         .get(key)
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChannelError, validate_webhook_timeout};
+
+    #[test]
+    fn webhook_timeout_enforces_one_to_fifteen_seconds() {
+        assert_eq!(validate_webhook_timeout(1).expect("min timeout"), 1);
+        assert_eq!(validate_webhook_timeout(15).expect("max timeout"), 15);
+        for invalid in [0, 16, 30] {
+            match validate_webhook_timeout(invalid) {
+                Err(ChannelError::InvalidInput("timeout_secs", msg)) => {
+                    assert_eq!(msg, "Webhook timeout must be between 1 and 15 seconds.");
+                }
+                other => panic!("expected timeout validation error for {invalid}, got {other:?}"),
+            }
+        }
+    }
 }

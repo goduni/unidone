@@ -22,6 +22,7 @@ use ssrf::{
 };
 use std::{env, time::Duration};
 use time::OffsetDateTime;
+use url::Url;
 
 const MAX_CONNECT_TIMEOUT_SECS: u64 = 5;
 const MAX_RESPONSE_BODY_BYTES: usize = 4096;
@@ -126,18 +127,29 @@ impl WebhookProvider {
             Ok(valid) => valid,
             Err(err) => return DeliveryOutcome::PermanentFailure(err.to_string()),
         };
-        let destination = match resolve_safe_destination(&parsed, self.settings.policy).await {
-            Ok(dest) => dest,
-            Err(ResolveFailure::Blocked(reason)) => {
-                return DeliveryOutcome::PermanentFailure(String::from(reason));
-            }
-            Err(ResolveFailure::Transient(reason)) => return DeliveryOutcome::Retry(reason),
-        };
-        let client = match build_pinned_client(destination, target.timeout_secs) {
+        let client = match self.prepare_client(&parsed, target.timeout_secs).await {
             Ok(built) => built,
-            Err(err) => return DeliveryOutcome::Retry(format!("HTTP client error: {err}")),
+            Err(failure) => return failure,
         };
         send_signed_request(&client, parsed.as_str(), target.secret, message).await
+    }
+
+    async fn prepare_client(
+        &self,
+        parsed: &Url,
+        timeout_secs: u64,
+    ) -> Result<Client, DeliveryOutcome> {
+        let destination = match resolve_safe_destination(parsed, self.settings.policy, timeout_secs)
+            .await
+        {
+            Ok(dest) => dest,
+            Err(ResolveFailure::Blocked(reason)) => {
+                return Err(DeliveryOutcome::PermanentFailure(String::from(reason)));
+            }
+            Err(ResolveFailure::Transient(reason)) => return Err(DeliveryOutcome::Retry(reason)),
+        };
+        build_pinned_client(destination, timeout_secs)
+            .map_err(|err| DeliveryOutcome::Retry(format!("HTTP client error: {err}")))
     }
 }
 

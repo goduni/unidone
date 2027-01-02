@@ -253,12 +253,17 @@ test("notification channels API decoders handle providers, links, webhooks, list
 
   try {
     const providers = await listChannelProviders("actor");
-    expect(providers[0]?.details.provider).toBe("telegram");
-    if (providers[0]?.details.provider === "telegram") {
-      expect(providers[0].details.bot_username).toBe("unidone_bot");
-    }
+    expect(providers[0]?.details).toEqual({
+      provider: "telegram",
+      bot_username: "unidone_bot",
+      bot_name: "Unidone",
+    });
     expect(providers[1]?.kind).toBe("webhook");
     expect(providers[1]?.setup_mode).toBe("direct");
+    expect(providers[1]?.details).toEqual({
+      provider: "webhook",
+      allow_http: false,
+    });
 
     const link = await createChannelLink("actor", {
       kind: "telegram",
@@ -278,12 +283,19 @@ test("notification channels API decoders handle providers, links, webhooks, list
 
     const channels = await listChannels("actor", undefined, { spaceId });
     expect(channels).toHaveLength(2);
-    if (channels[0]?.metadata.provider === "telegram") {
-      expect(channels[0].metadata.message_thread_id).toBe(12);
-    }
-    if (channels[1]?.metadata.provider === "webhook") {
-      expect(channels[1].metadata.secret_hint).toBe("whsec_…abcd");
-    }
+    expect(channels[0]?.metadata).toEqual({
+      provider: "telegram",
+      chat_type: "supergroup",
+      chat_title: "Dev Chat",
+      chat_username: null,
+      message_thread_id: 12,
+    });
+    expect(channels[1]?.metadata).toEqual({
+      provider: "webhook",
+      url: "https://hooks.example.com/unidone",
+      secret_hint: "whsec_…abcd",
+      timeout_secs: 10,
+    });
 
     const rotated = await updateChannel("actor", webhookId, {
       url: "https://hooks.example.com/v2",

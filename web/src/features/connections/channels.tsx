@@ -607,7 +607,7 @@ function WebhookCreateStep({
   canGoBack,
   onBack,
   onBusyChange,
-  reload,
+  onCreated,
   close,
 }: {
   account: string;
@@ -617,7 +617,7 @@ function WebhookCreateStep({
   canGoBack: boolean;
   onBack: () => void;
   onBusyChange: (busy: boolean) => void;
-  reload: () => void;
+  onCreated: () => void;
   close: () => void;
 }) {
   const { tr: t } = useTr();
@@ -648,7 +648,7 @@ function WebhookCreateStep({
         ...(spaceId ? { space_id: spaceId } : {}),
         ...(projectId ? { project_id: projectId } : {}),
       });
-      reload();
+      onCreated();
       if (created.signing_secret) {
         setCreatedSecret(created.signing_secret);
       } else {
@@ -815,6 +815,15 @@ function ConnectChannelDialog({
       : null,
   );
   const [busy, setBusy] = useState(false);
+  const needsReloadRef = useRef(false);
+
+  function finishAndClose() {
+    if (needsReloadRef.current) {
+      needsReloadRef.current = false;
+      reload();
+    }
+    close();
+  }
 
   const selectedProvider = selected
     ? providers.find((p) => p.kind === selected)
@@ -830,7 +839,7 @@ function ConnectChannelDialog({
     <Dialog
       title={dialogTitle}
       close={() => {
-        if (!busy) close();
+        if (!busy) finishAndClose();
       }}
     >
       {!selectedProvider ? (
@@ -902,8 +911,10 @@ function ConnectChannelDialog({
           canGoBack={providers.length > 1}
           onBack={() => setSelected(null)}
           onBusyChange={setBusy}
-          reload={reload}
-          close={close}
+          onCreated={() => {
+            needsReloadRef.current = true;
+          }}
+          close={finishAndClose}
         />
       )}
     </Dialog>
@@ -933,7 +944,9 @@ function ChannelSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [confirmRotate, setConfirmRotate] = useState(false);
+  const [rotated, setRotated] = useState(false);
   const [rotatedSecret, setRotatedSecret] = useState<string | null>(null);
+  const [secretHint, setSecretHint] = useState(webhookMeta?.secret_hint ?? "");
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
@@ -951,10 +964,15 @@ function ChannelSettingsDialog({
     urlChanged;
   const busy = saving || deleting || rotating;
 
+  function finishAndClose() {
+    if (rotated) reload();
+    close();
+  }
+
   async function save() {
     if (!trimmedLabel || (webhookMeta && !trimmedUrl) || busy) return;
     if (!hasChanges) {
-      close();
+      finishAndClose();
       return;
     }
     setSaving(true);
@@ -984,8 +1002,11 @@ function ChannelSettingsDialog({
         rotate_secret: true,
       });
       setConfirmRotate(false);
+      setRotated(true);
       setRotatedSecret(updated.signing_secret);
-      reload();
+      if (updated.metadata.provider === "webhook") {
+        setSecretHint(updated.metadata.secret_hint);
+      }
     } catch (cause) {
       setError(problem(cause));
     } finally {
@@ -1011,7 +1032,7 @@ function ChannelSettingsDialog({
     <Dialog
       title={t("Настройки канала", "Channel settings")}
       close={() => {
-        if (!busy) close();
+        if (!busy) finishAndClose();
       }}
     >
       <form
@@ -1099,7 +1120,7 @@ function ChannelSettingsDialog({
               <div className="channel-toggle-copy">
                 <strong>{t("Секрет подписи", "Signing secret")}</strong>
                 <small>
-                  <code>{webhookMeta.secret_hint}</code>
+                  <code>{secretHint}</code>
                 </small>
               </div>
               {confirmRotate ? (
