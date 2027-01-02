@@ -39,6 +39,16 @@ fn individual(collection: &str, task: &Value) -> String {
     format!("{collection}/{}", task["id"].as_str().expect("task ID"))
 }
 
+fn with_empty_relations(mut task: Value) -> Value {
+    task["parent"] = Value::Null;
+    task["children"] = json!([]);
+    task
+}
+
+async fn assert_empty_detail(client: &Client, path: &str, created: Value) {
+    assert_eq!(client.read(path).await, with_empty_relations(created));
+}
+
 async fn patch(client: &Client, path: &str, input: Value) -> u16 {
     client.request("PATCH", path, input).await.status().as_u16()
 }
@@ -60,7 +70,7 @@ async fn concurrent_creates_allocate_project_numbers_and_failed_requests_leave_n
     assert_eq!(listed[0]["reference"], "WEB-1");
     assert_eq!(listed[1]["reference"], "WEB-2");
     assert_eq!(listed[0]["created_by"], json!(admin.id()));
-    assert_eq!(admin.read(&individual(&tasks, &first)).await, first);
+    assert_empty_detail(&admin, &individual(&tasks, &first), first).await;
     assert_eq!(admin.delete(&individual(&tasks, &listed[1])).await, 204);
     assert_eq!(
         create(&admin, &tasks, json!({"title":"Third"})).await["number"],
@@ -162,7 +172,7 @@ async fn project_members_can_delete_colleagues_tasks_but_observers_and_archived_
     assert_eq!(admin.add(&space, &user, "member").await, 201);
     assert_eq!(user.get(&tasks).await.status(), 404);
     assert_eq!(admin.add(&project, &user, "observer").await, 201);
-    assert_eq!(user.read(&path).await, task);
+    assert_eq!(user.read(&path).await, with_empty_relations(task));
     assert_eq!(user.delete(&path).await, 403);
     assert_eq!(admin.role(&user.member_path(&project), "member").await, 204);
     assert_eq!(user.delete(&path).await, 204);
@@ -268,7 +278,8 @@ async fn task_ids_and_parent_links_are_scoped_to_the_project() {
     )
     .await;
     assert_eq!(admin.request("POST", &second, draft).await.status(), 404);
-    assert_eq!(admin.read(&individual(&first, &task)).await, task);
+    let path = individual(&first, &task);
+    assert_eq!(admin.read(&path).await, with_empty_relations(task));
 }
 
 #[tokio::test]
@@ -348,4 +359,72 @@ async fn invalid_board_locations_do_not_reserve_task_numbers() {
     }
     let valid = json!({"title":"First","board_id":board,"column_id":ready});
     assert_eq!(create(&admin, &tasks, valid).await["number"], 1);
+}
+
+fn related_summary(task: &Value) -> Value {
+    json!({
+        "id": task["id"],
+        "reference": task["reference"],
+        "title": task["title"],
+        "column_id": task["column_id"],
+        "is_complete": task["is_complete"],
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn task_detail_returns_compact_parent_and_ordered_children() {
+    let admin = Client::signed_in().await;
+    let tasks = collection(&admin).await;
+    let parent = create(&admin, &tasks, json!({"title":"Epic"})).await;
+    let first_child = subtask(&admin, &tasks, &parent).await;
+    let second_child = subtask(&admin, &tasks, &parent).await;
+    let parent_detail = admin.read(&individual(&tasks, &parent)).await;
+    assert_eq!(parent_detail["parent"], Value::Null);
+    assert_eq!(
+        parent_detail["children"],
+        json!([
+            related_summary(&first_child),
+            related_summary(&second_child)
+        ])
+    );
+    let child_detail = admin.read(&individual(&tasks, &first_child)).await;
+    assert_eq!(child_detail["parent"], related_summary(&parent));
+    assert_eq!(child_detail["children"], json!([]));
+    assert!(admin.read(&tasks).await[0].get("children").is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires a migrated PostgreSQL database in AUTH_TEST_DATABASE_URL"]
+async fn batch_task_references_respect_project_membership_and_validation() {
+    let admin = Client::signed_in().await;
+    let member = Client::signed_in().await;
+    let outsider = Client::signed_in().await;
+    let space = admin.create().await;
+    let first = project(&admin, &space, "ONE").await;
+    let second = project(&admin, &space, "TWO").await;
+    let alpha = create(&admin, &format!("{first}/tasks"), json!({"title":"A"})).await;
+    let beta = create(&admin, &format!("{second}/tasks"), json!({"title":"B"})).await;
+    assert_eq!(admin.add(&space, &member, "member").await, 201);
+    assert_eq!(admin.add(&first, &member, "observer").await, 201);
+    let batch = format!("{space}/task-references?keys=two-1,ONE-1,one-1,MISSING-9");
+    let admin_hits = admin.read(&batch).await;
+    assert_eq!(
+        (&admin_hits[0]["id"], &admin_hits[1]["id"]),
+        (&alpha["id"], &beta["id"])
+    );
+    assert_eq!(member.read(&batch).await, json!([admin_hits[0]]));
+    assert_eq!(outsider.get(&batch).await.status(), 404);
+    assert_invalid_reference_batches(&admin, &space).await;
+}
+
+async fn assert_invalid_reference_batches(admin: &Client, space: &str) {
+    let too_many = (1..=51)
+        .map(|num| format!("ONE-{num}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    for keys in ["", "ONE-1,bad", too_many.as_str()] {
+        let url = format!("{space}/task-references?keys={keys}");
+        assert_eq!(admin.get(&url).await.status(), 422);
+    }
 }

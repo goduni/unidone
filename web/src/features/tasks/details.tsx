@@ -7,7 +7,7 @@ import {
   taskChoice,
 } from "./choices";
 import { SearchField } from "../../shared/controls";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { InlineField } from "../../shared/inline-field";
 import { api, write } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
@@ -31,9 +31,10 @@ import {
   matchesTask,
   patchTask,
   projectData,
-  task,
+  projectMeta,
+  taskDetail,
 } from "./model";
-import type { Task, TaskPatch } from "./model";
+import type { TaskDetail, TaskPatch } from "./model";
 import { LabelChips, PriorityBadge } from "./badges";
 import { Discussion } from "./discussion";
 import { TaskDescription } from "./description";
@@ -47,7 +48,7 @@ export function TaskLink({
   item,
 }: {
   project: string;
-  item: Pick<Task, "id" | "title" | "reference">;
+  item: Pick<TaskDetail, "id" | "title" | "reference">;
 }) {
   return (
     <a className="task-reference" href={project + "/tasks/" + item.id}>
@@ -68,7 +69,7 @@ export function TaskDetails({
   id: string;
   writable: boolean;
   removed: (board: string) => void;
-  extras?: (item: Task) => ReactNode;
+  extras?: (item: TaskDetail) => ReactNode;
 }) {
   const { locale, tr } = useTr();
   const now = useCurrentMinute();
@@ -81,16 +82,28 @@ export function TaskDetails({
     path,
     async (signal) => {
       const [item, context] = await Promise.all([
-        api("/api" + path, { signal }).then(task),
-        projectData(project, signal),
+        api("/api" + path, { signal }).then(taskDetail),
+        projectMeta(project, signal),
       ]);
       return { item, context };
     },
     true,
   );
+  const loadedItem =
+    data.state.status === "ready" ? data.state.value.item : null;
+  const relatedTaskIds = useMemo(() => {
+    if (!loadedItem) return null;
+    const ids = new Set<string>();
+    if (loadedItem.parent_id) ids.add(loadedItem.parent_id);
+    for (const child of loadedItem.children) ids.add(child.id);
+    return ids;
+  }, [loadedItem]);
   useLiveEvents(
     (event) =>
-      (event.scope === "task" && (!event.task_id || event.task_id === id)) ||
+      (event.scope === "task" &&
+        (!event.task_id ||
+          event.task_id === id ||
+          Boolean(relatedTaskIds?.has(event.task_id)))) ||
       (event.scope === "project" &&
         (!event.project_id || event.project_id === projectId)),
     data.reload,
@@ -98,9 +111,10 @@ export function TaskDetails({
   return (
     <Result data={data}>
       {({ item, context }) => {
-        const parent = context.tasks.find((t) => t.id === item.parent_id),
+        const parent = item.parent,
           b = context.boards.find((b) => b.id === item.board_id),
-          children = context.tasks.filter((t) => t.parent_id === id);
+          children = item.children,
+          knownTasks = [item, ...(parent ? [parent] : []), ...children];
         const labelsById = new Map(
             context.labels.map((label) => [label.id, label]),
           ),
@@ -112,7 +126,7 @@ export function TaskDetails({
           richText = {
             project,
             people: context.people,
-            tasks: context.tasks,
+            tasks: knownTasks,
             columnsById,
           };
 
@@ -355,7 +369,7 @@ export function TaskDetails({
                 project={project}
                 path={path}
                 people={context.people}
-                tasks={context.tasks}
+                tasks={knownTasks}
                 columnsById={columnsById}
                 count={item.comment_count}
               />

@@ -1,5 +1,8 @@
 use super::{ProjectFailure, Write};
-use crate::application::tasks::{SEARCH_PAGE_SIZE, TaskSearch};
+use crate::application::{
+    spaces::SpaceAccess,
+    tasks::{OwnedTaskKey, RelatedTask, SEARCH_PAGE_SIZE, TaskReferenceHit, TaskSearch},
+};
 use crate::{
     BoardColumn, TaskPriority,
     application::tasks::TaskView,
@@ -122,15 +125,85 @@ pub(super) async fn search<'exec>(
     Ok(rows.into_iter().map(TaskRow::into_view).collect())
 }
 
-pub(super) async fn lock(tx: &mut Write, project: Uuid, id: Uuid) -> Result<(), ProjectFailure> {
-    sqlx::query_scalar::<_, Uuid>("SELECT id FROM tasks WHERE project_id=$1 AND id=$2 FOR UPDATE")
-        .bind(project)
-        .bind(id)
-        .fetch_optional(&mut **tx)
+pub(super) async fn related_one<'exec>(
+    executor: impl PgExecutor<'exec>,
+    project: Uuid,
+    id: Uuid,
+) -> Result<Option<RelatedTask>, ProjectFailure> {
+    sqlx::query_as::<_, RelatedTask>(
+        "SELECT t.id, p.key || '-' || t.number AS reference, t.title, t.column_id, c.is_complete
+         FROM tasks t
+         JOIN projects p ON p.id = t.project_id
+         JOIN board_columns c ON c.board_id = t.board_id AND c.id = t.column_id
+         WHERE t.project_id = $1 AND t.id = $2",
+    )
+    .bind(project)
+    .bind(id)
+    .fetch_optional(executor)
+    .await
+    .map_err(ProjectFailure::storage("read related task"))
+}
+
+pub(super) async fn children<'exec>(
+    executor: impl PgExecutor<'exec>,
+    project: Uuid,
+    parent: Uuid,
+) -> Result<Vec<RelatedTask>, ProjectFailure> {
+    sqlx::query_as::<_, RelatedTask>(
+        "SELECT t.id, p.key || '-' || t.number AS reference, t.title, t.column_id, c.is_complete
+         FROM tasks t
+         JOIN projects p ON p.id = t.project_id
+         JOIN board_columns c ON c.board_id = t.board_id AND c.id = t.column_id
+         WHERE t.project_id = $1 AND t.parent_id = $2
+         ORDER BY t.position, t.number",
+    )
+    .bind(project)
+    .bind(parent)
+    .fetch_all(executor)
+    .await
+    .map_err(ProjectFailure::storage("read child tasks"))
+}
+
+const BY_REFERENCES_SQL: &str = "SELECT t.id, t.project_id, p.key || '-' || t.number AS reference,
+        t.title, c.name AS status_name, c.is_complete
+ FROM unnest($3::text[], $4::numeric[]) AS req(project_key, task_number)
+ JOIN projects p ON p.space_id = $1 AND p.key = req.project_key
+ JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $2
+ JOIN tasks t ON t.project_id = p.id AND t.number = req.task_number
+ JOIN board_columns c ON c.board_id = t.board_id AND c.id = t.column_id
+ ORDER BY p.key, t.number";
+
+pub(super) async fn by_references<'exec>(
+    executor: impl PgExecutor<'exec>,
+    access: SpaceAccess,
+    keys: &[OwnedTaskKey],
+) -> Result<Vec<TaskReferenceHit>, ProjectFailure> {
+    let project_keys: Vec<&str> = keys.iter().map(|key| key.project.as_str()).collect();
+    let numbers: Vec<Decimal> = keys.iter().map(|key| Decimal::from(key.number)).collect();
+    sqlx::query_as::<_, TaskReferenceHit>(BY_REFERENCES_SQL)
+        .bind(access.space)
+        .bind(access.actor)
+        .bind(&project_keys)
+        .bind(&numbers)
+        .fetch_all(executor)
         .await
-        .map_err(ProjectFailure::storage("lock task"))?
-        .ok_or(ProjectFailure::TaskUnavailable)
-        .map(drop)
+        .map_err(ProjectFailure::storage("find tasks by references"))
+}
+
+pub(super) async fn lock(
+    tx: &mut Write,
+    project: Uuid,
+    id: Uuid,
+) -> Result<Option<Uuid>, ProjectFailure> {
+    sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT parent_id FROM tasks WHERE project_id=$1 AND id=$2 FOR UPDATE",
+    )
+    .bind(project)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(ProjectFailure::storage("lock task"))?
+    .ok_or(ProjectFailure::TaskUnavailable)
 }
 
 pub(super) async fn column(

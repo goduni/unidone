@@ -1,7 +1,7 @@
 use super::{
     ActivityPage, ActivityPageRequest, BulkEditOutcome, BulkEditTasks, CreateTask, DeadlineScope,
-    DeadlineTaskList, EditTask, HitSearch, MyTaskList, MyTasksFilter, TaskKey, TaskReferenceHit,
-    TaskSearch, TaskView,
+    DeadlineTaskList, EditTask, HitSearch, MyTaskList, MyTasksFilter, OwnedTaskKey, TaskDetail,
+    TaskKey, TaskReferenceHit, TaskSearch, TaskView,
 };
 use crate::application::{
     projects::{ProjectAccess, ProjectFailure},
@@ -47,7 +47,7 @@ pub(crate) trait TaskStore: Send + Sync {
         access: ProjectAccess,
         filter: TaskSearch,
     ) -> Result<Vec<TaskView>, ProjectFailure>;
-    async fn get(&self, access: ProjectAccess, id: Uuid) -> Result<TaskView, ProjectFailure>;
+    async fn detail(&self, access: ProjectAccess, id: Uuid) -> Result<TaskDetail, ProjectFailure>;
     async fn edit(
         &self,
         access: ProjectAccess,
@@ -76,6 +76,11 @@ pub(crate) trait TaskStore: Send + Sync {
         access: SpaceAccess,
         key: &TaskKey<'_>,
     ) -> Result<TaskReferenceHit, ProjectFailure>;
+    async fn by_references(
+        &self,
+        access: SpaceAccess,
+        keys: &[OwnedTaskKey],
+    ) -> Result<Vec<TaskReferenceHit>, ProjectFailure>;
     async fn deadlines(
         &self,
         actor: Uuid,

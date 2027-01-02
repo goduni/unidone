@@ -72,6 +72,21 @@ pub(crate) struct SearchHit {
 }
 
 #[derive(sqlx::FromRow, Serialize)]
+pub(crate) struct RelatedTask {
+    pub id: Uuid,
+    pub reference: String,
+    pub title: String,
+    pub column_id: Uuid,
+    pub is_complete: bool,
+}
+
+pub(crate) struct TaskDetail {
+    pub task: super::TaskView,
+    pub parent: Option<RelatedTask>,
+    pub children: Vec<RelatedTask>,
+}
+
+#[derive(sqlx::FromRow, Serialize)]
 pub(crate) struct TaskReferenceHit {
     id: Uuid,
     project_id: Uuid,

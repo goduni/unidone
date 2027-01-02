@@ -6,7 +6,7 @@ import { problem } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
 import { Button, Dialog, Feedback, Icon, StatusMark } from "../../shared/ui";
 import { useLayoutEffect, useRef, useState } from "react";
-import { projectData } from "./model";
+import { projectMeta } from "./model";
 import { TaskEditor } from "./editor";
 export function CreateTask({
   project,
@@ -26,7 +26,7 @@ export function CreateTask({
   created?: (id: string) => void;
 }) {
   const { tr } = useTr();
-  const data = useRead(project, (s) => projectData(project, s));
+  const data = useRead(project, (s) => projectMeta(project, s));
   return (
     <Dialog
       variant="editor"

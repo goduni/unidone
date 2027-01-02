@@ -38,6 +38,21 @@ const taskFields = {
 };
 export const task = object({ ...taskFields, description: nullable(str) });
 export type TaskSummary = Omit<ReturnType<typeof task>, "description">;
+export const relatedTask = object({
+  id: str,
+  reference: str,
+  title: str,
+  column_id: str,
+  is_complete: bool,
+});
+export type RelatedTask = ReturnType<typeof relatedTask>;
+export const taskDetail = object({
+  ...taskFields,
+  description: nullable(str),
+  parent: nullable(relatedTask),
+  children: list(relatedTask),
+});
+export type TaskDetail = ReturnType<typeof taskDetail>;
 export const boardTask = object({
   ...taskFields,
   child_count: count,
@@ -121,19 +136,50 @@ export function matchesTask(task: Task, normalizedQuery: string) {
   );
 }
 
-export async function projectData(path: string, signal: AbortSignal) {
+export async function projectMeta(path: string, signal: AbortSignal) {
   const read = (suffix: string) => api("/api" + path + suffix, { signal });
-  const [tasks, people, boards, labels] = await Promise.all([
-    readTasks(path, signal),
+  const [people, boards, labels] = await Promise.all([
     read("/members").then(list(member)),
     read("/boards").then(list(board)),
     readLabels(path, signal),
   ]);
+  return { people, boards, labels };
+}
+export type ProjectMeta = Awaited<ReturnType<typeof projectMeta>>;
+
+const taskSearchHit = object({
+  id: str,
+  reference: str,
+  title: str,
+});
+export type TaskSearchHit = ReturnType<typeof taskSearchHit>;
+
+export function searchProjectTasks(
+  projectPath: string,
+  query: string,
+  signal: AbortSignal,
+  limit = 50,
+) {
+  const [spacePath = "", projectId] = projectPath.split("/projects/");
+  if (!spacePath || !projectId) return Promise.resolve<TaskSearchHit[]>([]);
+  const params = new URLSearchParams({
+    project: projectId,
+    q: query.trim(),
+    limit: String(limit),
+  });
+  return api("/api" + spacePath + "/task-search?" + params, { signal }).then(
+    list(taskSearchHit),
+  );
+}
+
+export async function projectData(path: string, signal: AbortSignal) {
+  const [tasks, meta] = await Promise.all([
+    readTasks(path, signal),
+    projectMeta(path, signal),
+  ]);
   return {
     tasks: tasks.sort((a, b) => a.position - b.position || a.number - b.number),
-    people,
-    boards,
-    labels,
+    ...meta,
   };
 }
 export type ProjectData = Awaited<ReturnType<typeof projectData>>;

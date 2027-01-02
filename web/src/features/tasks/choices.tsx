@@ -2,7 +2,7 @@ import { personChoice, type Choice } from "../../shared/picker";
 import { getLocale, tr, type Locale } from "../../shared/i18n";
 import { PRIORITIES, priorityLabel } from "../../shared/labels";
 import { Icon, StatusMark } from "../../shared/ui";
-import { assigneeLabel, type ProjectData, type TaskSummary } from "./model";
+import { assigneeLabel, type ProjectMeta, type TaskSummary } from "./model";
 
 export function unassignedChoice(locale: Locale = getLocale()): Choice {
   return {
@@ -34,7 +34,7 @@ export function priorityChoices(): Choice[] {
   }));
 }
 export function assigneeChoices(
-  people: ProjectData["people"],
+  people: ProjectMeta["people"],
   assigneeId: string | null,
   locale: Locale = getLocale(),
 ): Choice[] {
@@ -57,7 +57,7 @@ export function assigneeChoices(
   ];
 }
 export function filterPeople(
-  people: ProjectData["people"],
+  people: ProjectMeta["people"],
   tasks: TaskSummary[],
   locale: Locale = getLocale(),
 ): Choice[] {
@@ -81,7 +81,7 @@ export function filterPeople(
   ];
 }
 export function columnChoices(
-  columns: ProjectData["boards"][number]["columns"],
+  columns: ProjectMeta["boards"][number]["columns"],
 ): Choice[] {
   return columns
     .toSorted((a, b) => a.position - b.position)
