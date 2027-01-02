@@ -32,6 +32,7 @@ pub(crate) struct RuntimeConfig {
     pub env_registration_mode: RegistrationMode,
     pub env_upload_limit_mib: i64,
     pub telegram_configured: bool,
+    pub smtp_configured: bool,
     pub vapid_file_configured: bool,
     pub started_at: OffsetDateTime,
 }
@@ -142,6 +143,8 @@ pub(crate) struct SystemHealth {
     pub uptime_seconds: i64,
     pub push_devices: i64,
     pub telegram_channels: i64,
+    pub email_channels: i64,
+    pub smtp_configured: bool,
     pub channels_with_errors: i64,
     pub pending_deliveries: i64,
     pub failed_deliveries: i64,
@@ -197,6 +200,7 @@ pub(crate) struct RuntimeStatus {
     pub default_user_quota_bytes: Option<i64>,
     pub banner: Option<AnnouncementBanner>,
     pub telegram_configured: bool,
+    pub smtp_configured: bool,
     pub web_push_ready: bool,
     pub version: &'static str,
 }
@@ -339,6 +343,18 @@ pub(crate) struct CleanupSweepReport {
     pub remaining: i64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AdminSmtpTestInput {
+    pub to: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub(crate) struct AdminSmtpTestResult {
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AdminSettingsUpdate {
@@ -408,6 +424,8 @@ pub(crate) enum AdminError {
     BotCannotBeAdmin,
     #[error("password reset is only available for active human accounts")]
     ResetUnavailable,
+    #[error("SMTP email delivery is not configured on this server")]
+    SmtpNotConfigured,
     #[error("provide at least one field to update")]
     EmptyUpdate,
     #[error("{0}")]

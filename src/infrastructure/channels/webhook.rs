@@ -83,7 +83,7 @@ fn extract_webhook_target(config: &ChannelConfig) -> Option<WebhookTarget<'_>> {
             secret,
             timeout_secs: *timeout_secs,
         }),
-        ChannelConfig::Telegram { .. } => None,
+        ChannelConfig::Telegram { .. } | ChannelConfig::Email { .. } => None,
     }
 }
 

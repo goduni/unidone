@@ -14,6 +14,7 @@ type Account = ReturnType<typeof account>;
 const registrationPolicy = object({
   mode: oneOf("open", "invite", "closed"),
   bootstrap: bool,
+  smtp_configured: bool,
 });
 
 function currentPath() {
@@ -155,7 +156,7 @@ function Login({
   initialRegister: boolean;
   onBackToLanding?: (() => void) | undefined;
 }) {
-  const { tr } = useTr();
+  const { locale, tr } = useTr();
   const initialInvite = initialInviteFromUrl();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -164,10 +165,13 @@ function Login({
       Boolean(initialInvite) ||
       location.pathname === "/register",
   );
+  const [forgot, setForgot] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
   const [registered, setRegistered] = useState("");
   const [policy, setPolicy] = useState<RegistrationPolicy>({
     mode: "open",
     bootstrap: false,
+    smtp_configured: false,
   });
 
   useEffect(() => {
@@ -200,6 +204,25 @@ function Login({
       setBusy(false);
     }
   }
+
+  async function submitResetRequest(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      await write("/api/auth/password-reset/request", "POST", {
+        email: String(f.get("email") ?? "").trim(),
+        locale,
+      });
+      setResetSent(true);
+    } catch (cause) {
+      setError(problem(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="entry">
       <div className="entry-brand">
@@ -224,9 +247,13 @@ function Login({
       </div>
       <div className="entry-form">
         <h1>
-          {register ? tr("Регистрация", "Sign up") : tr("Вход", "Sign in")}
+          {forgot
+            ? tr("Сброс пароля", "Reset password")
+            : register
+              ? tr("Регистрация", "Sign up")
+              : tr("Вход", "Sign in")}
         </h1>
-        {registered && !register && (
+        {registered && !register && !forgot && (
           <p>
             {tr(
               "Аккаунт создан. Войдите с выбранным паролем.",
@@ -234,7 +261,69 @@ function Login({
             )}
           </p>
         )}
-        {register ? (
+        {forgot ? (
+          resetSent ? (
+            <>
+              <output className="admin-notice">
+                {tr(
+                  "Если аккаунт с этим email существует, мы отправили одноразовую ссылку для сброса пароля. Проверьте почту.",
+                  "If an account with that email exists, we sent a one-time password reset link. Check your inbox.",
+                )}
+              </output>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setForgot(false);
+                  setResetSent(false);
+                  setError("");
+                }}
+              >
+                {tr("Ко входу", "Back to sign in")}
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                {tr(
+                  "Введите email, указанный в вашем аккаунте. Мы отправим одноразовую ссылку для смены пароля.",
+                  "Enter the email on your account. We will send a one-time link to set a new password.",
+                )}
+              </p>
+              <form onSubmit={(e) => void submitResetRequest(e)}>
+                <label>
+                  Email
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                  />
+                </label>
+                {error && <Feedback kind="error">{error}</Feedback>}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={busy}
+                  aria-busy={busy}
+                >
+                  {tr("Отправить ссылку", "Send reset link")}
+                </Button>
+              </form>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => {
+                  setForgot(false);
+                  setError("");
+                }}
+              >
+                {tr("Ко входу", "Back to sign in")}
+              </button>
+            </>
+          )
+        ) : register ? (
           registrationAllowed ? (
             <Register
               policy={policy}
@@ -284,19 +373,38 @@ function Login({
             </Button>
           </form>
         )}
-        {(register || registrationAllowed) && (
-          <button
-            className="text-button"
-            disabled={busy}
-            onClick={() => {
-              setRegister(!register);
-              setError("");
-            }}
-          >
-            {register
-              ? tr("Ко входу", "Back to sign in")
-              : tr("Зарегистрироваться", "Sign up")}
-          </button>
+        {!forgot && (
+          <div className="actions">
+            {(register || registrationAllowed) && (
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => {
+                  setRegister(!register);
+                  setError("");
+                }}
+              >
+                {register
+                  ? tr("Ко входу", "Back to sign in")
+                  : tr("Зарегистрироваться", "Sign up")}
+              </button>
+            )}
+            {!register && policy.smtp_configured && (
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => {
+                  setForgot(true);
+                  setResetSent(false);
+                  setError("");
+                }}
+              >
+                {tr("Забыли пароль?", "Forgot password?")}
+              </button>
+            )}
+          </div>
         )}
       </div>
       <div className="entry-art" aria-hidden="true" />

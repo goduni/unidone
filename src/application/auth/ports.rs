@@ -1,11 +1,12 @@
 use super::{
     AcceptedInvite, AccountRole, AccountSummary, ActorProfile, AuthenticatedSession, InvitePreview,
-    IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetPreview,
-    PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount, SessionTtl, TokenActor,
-    ValidatedInvite, ValidatedServiceAccount, error::AuthError,
+    IssueBotToken, IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetCandidate,
+    PasswordResetPreview, PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount,
+    SessionTtl, TokenActor, ValidatedInvite, ValidatedServiceAccount, error::AuthError,
 };
 use crate::{User, domain::locale::Locale};
 use async_trait::async_trait;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub(crate) struct InsertAccount<'invite> {
@@ -18,6 +19,12 @@ pub(crate) struct InsertAccount<'invite> {
 pub(crate) trait Accounts: Send + Sync {
     async fn has_users(&self) -> Result<bool, AuthError>;
     async fn registration_mode_override(&self) -> Result<Option<RegistrationMode>, AuthError>;
+    async fn create_self_service_password_reset(
+        &self,
+        email: &str,
+        token: &str,
+        expires_at: OffsetDateTime,
+    ) -> Result<Option<PasswordResetCandidate>, AuthError>;
     async fn preview_password_reset(&self, token: &str) -> Result<PasswordResetPreview, AuthError>;
     async fn complete_password_reset(&self, token: &str, hash: &str) -> Result<(), AuthError>;
     async fn list_invites(

@@ -53,6 +53,11 @@ impl From<AuthError> for Problem {
             AuthError::InvalidResetToken => {
                 Self::new(invalid, "invalid_reset_token", message).with("field", "token")
             }
+            AuthError::SmtpNotConfigured => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "smtp_not_configured",
+                message,
+            ),
             AuthError::InviteForbidden => {
                 Self::new(StatusCode::FORBIDDEN, "invite_forbidden", message)
             }

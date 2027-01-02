@@ -5,10 +5,12 @@ use crate::{
         auth::{Auth, AuthError, RegistrationMode, SessionTtl},
         avatars::SharedAvatars,
         events::LiveHub,
+        mailer::Mailer,
         shutdown::Shutdown,
     },
     infrastructure::{
-        channels::NotificationChannels,
+        channels::{ChannelsSetup, NotificationChannels, normalize_public_base},
+        mailer,
         passwords::ArgonPasswords,
         postgres::{
             accounts::PgAccounts,
@@ -73,6 +75,7 @@ struct ServerSettings {
     upload_limit_mib: i64,
     auth: AuthSettings,
     limiter: AuthRateLimiter,
+    mailer: Arc<Mailer>,
 }
 
 fn load_settings() -> io::Result<ServerSettings> {
@@ -85,6 +88,7 @@ fn load_settings() -> io::Result<ServerSettings> {
             session_ttl: SessionTtl::from_env()?,
         },
         limiter: AuthRateLimiter::from_env()?,
+        mailer: mailer::configured_from_env()?,
     })
 }
 
@@ -169,27 +173,31 @@ impl ApiRuntime {
         mcp_host: Option<&str>,
     ) -> ServerResult<Arc<NotificationChannels>> {
         let host = push_public_host(mcp_host);
-        NotificationChannels::configured(
-            self.pool.clone(),
-            host.as_deref(),
-            self.hub.clone(),
-            self.shutdown.clone(),
-        )
+        NotificationChannels::configured(ChannelsSetup {
+            pool: self.pool.clone(),
+            public_host: host.as_deref(),
+            mailer: Arc::clone(&self.settings.mailer),
+            events: self.hub.clone(),
+            shutdown: self.shutdown.clone(),
+        })
     }
     fn admin_service(&self) -> Arc<PgAdmin> {
         Arc::new(PgAdmin::new(
             self.pool.clone(),
             runtime_config(&self.settings, self.started_at),
             Arc::clone(&self.attachments),
+            Arc::clone(&self.settings.mailer),
         ))
     }
-    fn auth_service(&self) -> Result<Auth, AuthError> {
-        authentication(
+    fn auth_service(&self, mcp_host: Option<&str>) -> Result<Auth, AuthError> {
+        let public_base = normalize_public_base(push_public_host(mcp_host).as_deref());
+        Ok(authentication(
             self.pool.clone(),
             self.hub.clone(),
             self.settings.auth,
             self.shutdown.clone(),
-        )
+        )?
+        .with_mailer(Arc::clone(&self.settings.mailer), public_base))
     }
     async fn into_router(self) -> ApiResult {
         let host = env::var("MCP_PUBLIC_HOST").ok();
@@ -197,7 +205,7 @@ impl ApiRuntime {
         let workspace = self
             .workspace_router(host.as_deref(), Arc::clone(&admin))
             .await?;
-        let auth = self.auth_service()?;
+        let auth = self.auth_service(host.as_deref())?;
         let health = http::health_routes(self.pool.clone());
         let oauth = OAuth::new(auth.clone(), PgOAuth::new(self.pool), host.as_deref())?;
         let mcp = mcp::routes(oauth.clone(), self.stores, admin, host);
@@ -248,6 +256,7 @@ fn runtime_config(settings: &ServerSettings, started_at: OffsetDateTime) -> Runt
         env_upload_limit_mib: settings.upload_limit_mib,
         telegram_configured: env::var("TELEGRAM_BOT_TOKEN")
             .is_ok_and(|token| !token.trim().is_empty()),
+        smtp_configured: settings.mailer.is_configured(),
         vapid_file_configured: env::var("WEB_PUSH_PRIVATE_KEY_FILE")
             .is_ok_and(|path| !path.trim().is_empty()),
         started_at,
@@ -315,9 +324,13 @@ pub async fn auth_api(database_url: &str) -> Result<Router, Box<dyn Error + Send
         session_ttl: SessionTtl::from_env()?,
     };
     let limiter = AuthRateLimiter::from_env()?;
+    let configured_mailer = mailer::configured_from_env()?;
+    let host = env::var("MCP_PUBLIC_HOST").ok();
+    let public_base = normalize_public_base(push_public_host(host.as_deref()).as_deref());
     let pool = connect_pool(database_url).await?;
     let health = http::health_routes(pool.clone());
-    let auth = authentication(pool, LiveHub::new(), auth_settings, Shutdown::never())?;
+    let auth = authentication(pool, LiveHub::new(), auth_settings, Shutdown::never())?
+        .with_mailer(configured_mailer, public_base);
     Ok(http::router(auth, Router::new(), limiter).merge(health))
 }
 

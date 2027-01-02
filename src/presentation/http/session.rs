@@ -133,12 +133,16 @@ mod tests {
     use super::{COOKIE, clear_cookie, set_cookie};
     use crate::{
         User, UserProfile,
-        application::auth::{
-            AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, Auth, AuthError,
-            AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken, IssuedInvite,
-            IssuedServiceAccount, LoginAvailability, PasswordResetPreview, Passwords,
-            PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount, SessionRefresh,
-            SessionTtl, TokenActor, ValidatedInvite, ValidatedServiceAccount,
+        application::{
+            auth::{
+                AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, Auth,
+                AuthError, AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken,
+                IssuedInvite, IssuedServiceAccount, LoginAvailability, PasswordResetCandidate,
+                PasswordResetPreview, Passwords, PersonalToken, RegistrationInvite,
+                RegistrationMode, ServiceAccount, SessionRefresh, SessionTtl, TokenActor,
+                ValidatedInvite, ValidatedServiceAccount,
+            },
+            mailer::{EmailMessage, MailError, MailTransport, Mailer},
         },
         domain::locale::Locale,
         presentation::http::{
@@ -149,15 +153,17 @@ mod tests {
     use async_trait::async_trait;
     use axum::{
         Router,
-        body::Body,
+        body::{Body, to_bytes},
         http::{Request, StatusCode, header},
         response::Response,
     };
+    use serde_json::{Value, json};
     use std::{
         collections::HashMap,
         sync::{Arc, Mutex, PoisonError},
         time::SystemTime,
     };
+    use time::OffsetDateTime;
     use tower::ServiceExt as _;
     use uuid::Uuid;
 
@@ -174,6 +180,8 @@ mod tests {
         user_id: Uuid,
         sessions: HashMap<String, StoredSession>,
         observed_ttls: Vec<SessionTtl>,
+        reset_tokens: HashMap<String, OffsetDateTime>,
+        updated_password_hash: Option<String>,
     }
 
     #[derive(Clone)]
@@ -185,6 +193,8 @@ mod tests {
                 user_id: Uuid::new_v4(),
                 sessions: HashMap::new(),
                 observed_ttls: Vec::new(),
+                reset_tokens: HashMap::new(),
+                updated_password_hash: None,
             })))
         }
 
@@ -260,18 +270,49 @@ mod tests {
         async fn registration_mode_override(&self) -> Result<Option<RegistrationMode>, AuthError> {
             Ok(None)
         }
+        async fn create_self_service_password_reset(
+            &self,
+            email: &str,
+            token: &str,
+            expires_at: OffsetDateTime,
+        ) -> Result<Option<PasswordResetCandidate>, AuthError> {
+            if !email.eq_ignore_ascii_case("alex@example.org") {
+                return Ok(None);
+            }
+            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.reset_tokens.clear();
+            let _ = guard.reset_tokens.insert(token.to_owned(), expires_at);
+            drop(guard);
+            Ok(Some(PasswordResetCandidate {
+                name: String::from("Alex"),
+                email: String::from("alex@example.org"),
+                locale: Locale::Ru,
+            }))
+        }
         async fn preview_password_reset(
             &self,
-            _token: &str,
+            token: &str,
         ) -> Result<PasswordResetPreview, AuthError> {
-            Err(AuthError::InvalidResetToken)
+            let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(&expires_at) = guard.reset_tokens.get(token) else {
+                return Err(AuthError::InvalidResetToken);
+            };
+            drop(guard);
+            Ok(PasswordResetPreview {
+                name: String::from("Alex"),
+                login: String::from("alex"),
+                expires_at,
+            })
         }
-        async fn complete_password_reset(
-            &self,
-            _token: &str,
-            _hash: &str,
-        ) -> Result<(), AuthError> {
-            Err(AuthError::InvalidResetToken)
+        async fn complete_password_reset(&self, token: &str, hash: &str) -> Result<(), AuthError> {
+            let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if guard.reset_tokens.remove(token).is_none() {
+                return Err(AuthError::InvalidResetToken);
+            }
+            guard.updated_password_hash = Some(hash.to_owned());
+            guard.sessions.clear();
+            drop(guard);
+            Ok(())
         }
         async fn list_invites(
             &self,
@@ -566,5 +607,201 @@ mod tests {
             "mismatch 401"
         );
         assert!(cookie_header(&mismatched).is_none(), "no cookie mismatch");
+    }
+
+    #[derive(Default)]
+    struct StubMailTransport {
+        sent: Mutex<Vec<EmailMessage>>,
+        fail_transient: bool,
+    }
+
+    #[async_trait]
+    impl MailTransport for StubMailTransport {
+        async fn send(&self, message: &EmailMessage) -> Result<(), MailError> {
+            if self.fail_transient {
+                return Err(MailError::Transient(String::from("421 temporary failure")));
+            }
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(message.clone());
+            Ok(())
+        }
+    }
+
+    fn mailer_router(mailer: Arc<Mailer>, limiter: AuthRateLimiter) -> (Router, StubAccounts) {
+        let store = StubAccounts::new();
+        let auth = Auth::new(
+            store.clone(),
+            StubPasswords,
+            RegistrationMode::Open,
+            SessionTtl::default(),
+        )
+        .with_mailer(mailer, Some(String::from("https://tasks.example.org")));
+        (router(auth, Router::new(), limiter), store)
+    }
+
+    async fn post_json(api: &Router, path: &str, payload: &Value) -> Response {
+        send(
+            api,
+            Request::post(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(payload.to_string()))
+                .expect("json request"),
+        )
+        .await
+    }
+
+    async fn read_json(response: Response) -> Value {
+        let bytes = to_bytes(response.into_body(), 8192)
+            .await
+            .expect("json body");
+        serde_json::from_slice(&bytes).expect("valid json")
+    }
+
+    async fn get_registration_status(api: &Router) -> Value {
+        let reg = send(
+            api,
+            Request::get("/api/auth/registration")
+                .body(Body::empty())
+                .expect("reg request"),
+        )
+        .await;
+        assert_eq!(reg.status(), StatusCode::OK, "registration status");
+        read_json(reg).await
+    }
+
+    fn extract_reset_token(transport: &StubMailTransport) -> String {
+        let sent = transport
+            .sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(sent.len(), 1, "only known user receives email");
+        assert!(sent[0].subject.contains("Сброс пароля"), "uses user locale");
+        sent[0]
+            .text_body
+            .split("token=")
+            .nth(1)
+            .and_then(|tail| tail.split_whitespace().next())
+            .expect("reset token in email link")
+            .to_owned()
+    }
+
+    async fn request_reset(api: &Router, email: &str) -> StatusCode {
+        post_json(
+            api,
+            "/api/auth/password-reset/request",
+            &json!({ "email": email }),
+        )
+        .await
+        .status()
+    }
+
+    #[tokio::test]
+    async fn registration_status_exposes_smtp_flag_and_rejects_reset_when_unconfigured() {
+        let (api, _store) = test_router(SessionTtl::default());
+        assert_eq!(
+            get_registration_status(&api).await["smtp_configured"],
+            json!(false)
+        );
+        assert_eq!(
+            request_reset(&api, "alex@example.org").await,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "503 when SMTP disabled"
+        );
+    }
+
+    #[tokio::test]
+    async fn self_service_password_reset_hides_enumeration_and_sends_token() {
+        let transport = Arc::new(StubMailTransport::default());
+        let mailer = Arc::new(Mailer::with_transport(
+            String::from("no-reply@example.org"),
+            transport.clone(),
+        ));
+        let (api, _store) = mailer_router(mailer, AuthRateLimiter::new(0, ProxyTrust::Direct));
+        assert_eq!(
+            get_registration_status(&api).await["smtp_configured"],
+            json!(true)
+        );
+        for candidate in ["nobody@example.org", "not-an-email", "ALEX@EXAMPLE.ORG"] {
+            assert_eq!(
+                request_reset(&api, candidate).await,
+                StatusCode::ACCEPTED,
+                "uniform 202 for {candidate}"
+            );
+        }
+        let token = extract_reset_token(&transport);
+        assert!(!token.is_empty(), "issued reset token");
+    }
+
+    async fn complete_reset(api: &Router, token: &str, password: &str) -> StatusCode {
+        post_json(
+            api,
+            "/api/auth/password-reset/complete",
+            &json!({ "token": token, "new_password": password }),
+        )
+        .await
+        .status()
+    }
+
+    type RecordingRouter = (Router, StubAccounts, Arc<StubMailTransport>);
+
+    fn recording_mailer_router() -> RecordingRouter {
+        let transport = Arc::new(StubMailTransport::default());
+        let mailer = Arc::new(Mailer::with_transport(
+            String::from("no-reply@example.org"),
+            transport.clone(),
+        ));
+        let (api, store) = mailer_router(mailer, AuthRateLimiter::new(0, ProxyTrust::Direct));
+        (api, store, transport)
+    }
+
+    #[tokio::test]
+    async fn self_service_password_reset_completes_once_and_revokes_sessions() {
+        let (api, store, transport) = recording_mailer_router();
+        store.set_session(TOKEN, StoredSession::Fresh);
+        assert_eq!(
+            request_reset(&api, "alex@example.org").await,
+            StatusCode::ACCEPTED
+        );
+        let token = extract_reset_token(&transport);
+        let preview = post_json(
+            &api,
+            "/api/auth/password-reset/preview",
+            &json!({ "token": token }),
+        )
+        .await;
+        assert_eq!(preview.status(), StatusCode::OK, "preview succeeds");
+        assert_eq!(read_json(preview).await["login"], json!("alex"));
+        let done = complete_reset(&api, &token, "new-strong-password").await;
+        assert_eq!(done, StatusCode::NO_CONTENT, "complete 204");
+        assert!(!store.has_session(TOKEN), "sessions revoked on reset");
+        let replay = complete_reset(&api, &token, "another-password").await;
+        assert_eq!(replay, StatusCode::UNPROCESSABLE_ENTITY, "single-use");
+    }
+
+    #[tokio::test]
+    async fn password_reset_hides_smtp_errors_and_enforces_rate_limit() {
+        let failing = Arc::new(StubMailTransport {
+            sent: Mutex::new(Vec::new()),
+            fail_transient: true,
+        });
+        let mailer = Arc::new(Mailer::with_transport(
+            String::from("no-reply@example.org"),
+            failing,
+        ));
+        let (api, _store) = mailer_router(mailer, AuthRateLimiter::new(20, ProxyTrust::Direct));
+        for attempt in 0..5 {
+            assert_eq!(
+                request_reset(&api, "alex@example.org").await,
+                StatusCode::ACCEPTED,
+                "attempt {attempt} still 202"
+            );
+        }
+        assert_eq!(
+            request_reset(&api, "alex@example.org").await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
     }
 }

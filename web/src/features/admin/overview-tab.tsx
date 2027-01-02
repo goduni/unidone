@@ -2,8 +2,9 @@ import { useState } from "react";
 import { fileSize } from "../../shared/file-size";
 import { problem } from "../../shared/http";
 import { useTr } from "../../shared/i18n";
-import { Avatar, Button, Feedback, Icon } from "../../shared/ui";
+import { Avatar, Button, Dialog, Feedback, Icon } from "../../shared/ui";
 import {
+  sendAdminTestEmail,
   triggerStorageCleanup,
   type InstanceOverview,
   type RegistrationMode,
@@ -69,6 +70,11 @@ export function OverviewTab({
   const [cleaning, setCleaning] = useState(false);
   const [cleanupNotice, setCleanupNotice] = useState("");
   const [cleanupError, setCleanupError] = useState("");
+  const [smtpDialogOpen, setSmtpDialogOpen] = useState(false);
+  const [smtpRecipient, setSmtpRecipient] = useState("");
+  const [smtpBusy, setSmtpBusy] = useState(false);
+  const [smtpNotice, setSmtpNotice] = useState("");
+  const [smtpError, setSmtpError] = useState("");
   const { users, workspace, activity, health, storage, runtime } = overview;
   const pendingTotal = storage.pending_uploads + storage.pending_cleanup;
   const maxConsumerBytes = Math.max(
@@ -108,6 +114,40 @@ export function OverviewTab({
       setCleanupError(problem(cause));
     } finally {
       setCleaning(false);
+    }
+  }
+
+  async function submitSmtpTest() {
+    const trimmed = smtpRecipient.trim();
+    if (!trimmed || smtpBusy) return;
+    setSmtpBusy(true);
+    setSmtpError("");
+    setSmtpNotice("");
+    try {
+      const outcome = await sendAdminTestEmail(accountId, trimmed);
+      if (outcome.ok) {
+        setSmtpNotice(
+          tr(
+            "Тестовое письмо отправлено на {to}.",
+            "Test email sent to {to}.",
+            {
+              to: trimmed,
+            },
+          ),
+        );
+      } else {
+        setSmtpError(
+          outcome.error ??
+            tr(
+              "Не удалось отправить тестовое письмо.",
+              "Failed to send test email.",
+            ),
+        );
+      }
+    } catch (cause) {
+      setSmtpError(problem(cause));
+    } finally {
+      setSmtpBusy(false);
     }
   }
 
@@ -630,6 +670,41 @@ export function OverviewTab({
             </div>
 
             <div className="admin-runtime-row">
+              <dt>{tr("SMTP / Email", "SMTP / Email")}</dt>
+              <dd>
+                <span className="admin-runtime-value">
+                  <span
+                    className="admin-status-dot"
+                    data-tone={health.smtp_configured ? "good" : "muted"}
+                  />
+                  {health.smtp_configured
+                    ? tr(
+                        "Настроен · {count} кан.",
+                        "Configured · {count} ch.",
+                        {
+                          count: health.email_channels,
+                        },
+                      )
+                    : tr("Не задан", "Not configured")}
+                </span>
+                {health.smtp_configured && (
+                  <button
+                    type="button"
+                    className="admin-inline-link"
+                    onClick={() => {
+                      setSmtpDialogOpen(true);
+                      setSmtpError("");
+                      setSmtpNotice("");
+                    }}
+                  >
+                    {tr("Тест", "Send test")}
+                    <Icon name="mail" size={13} />
+                  </button>
+                )}
+              </dd>
+            </div>
+
+            <div className="admin-runtime-row">
               <dt>Web Push (VAPID)</dt>
               <dd>
                 <span className="admin-runtime-value">
@@ -676,6 +751,63 @@ export function OverviewTab({
           )}
         </section>
       </div>
+
+      {smtpDialogOpen && (
+        <Dialog
+          title={tr("Тестовое письмо SMTP", "SMTP test email")}
+          close={() => {
+            if (!smtpBusy) setSmtpDialogOpen(false);
+          }}
+        >
+          <form
+            className="channel-settings-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitSmtpTest();
+            }}
+          >
+            <label className="channel-field">
+              <span>{tr("Email получателя", "Recipient email")}</span>
+              <input
+                type="email"
+                required
+                placeholder="admin@example.org"
+                value={smtpRecipient}
+                disabled={smtpBusy}
+                onChange={(e) => {
+                  setSmtpRecipient(e.target.value);
+                  setSmtpError("");
+                  setSmtpNotice("");
+                }}
+              />
+            </label>
+            {smtpError && <Feedback kind="error">{smtpError}</Feedback>}
+            {smtpNotice && (
+              <output className="admin-notice">
+                <Icon name="check" size={14} />
+                <span>{smtpNotice}</span>
+              </output>
+            )}
+            <div className="channel-dialog-footer">
+              <Button
+                variant="quiet"
+                disabled={smtpBusy}
+                onClick={() => setSmtpDialogOpen(false)}
+              >
+                {tr("Закрыть", "Close")}
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={smtpBusy || !smtpRecipient.trim()}
+                aria-busy={smtpBusy}
+              >
+                {tr("Отправить тест", "Send test")}
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
     </div>
   );
 }

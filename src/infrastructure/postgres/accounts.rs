@@ -10,9 +10,9 @@ use crate::{
         auth::{
             AcceptedInvite, AccountRole, AccountSummary, Accounts, ActorProfile, AuthError,
             AuthenticatedSession, InsertAccount, InvitePreview, IssueBotToken, IssuedInvite,
-            IssuedServiceAccount, LoginAvailability, PasswordResetPreview, PersonalToken,
-            RegistrationInvite, RegistrationMode, ServiceAccount, SessionRefresh, SessionTtl,
-            TokenActor, ValidatedInvite, ValidatedServiceAccount,
+            IssuedServiceAccount, LoginAvailability, PasswordResetCandidate, PasswordResetPreview,
+            PersonalToken, RegistrationInvite, RegistrationMode, ServiceAccount, SessionRefresh,
+            SessionTtl, TokenActor, ValidatedInvite, ValidatedServiceAccount,
         },
         events::LiveHub,
         shutdown::Shutdown,
@@ -114,6 +114,15 @@ impl Accounts for PgAccounts {
         load_registration_mode_override(&self.pool)
             .await
             .map_err(AuthError::internal("load registration mode override"))
+    }
+
+    async fn create_self_service_password_reset(
+        &self,
+        email: &str,
+        token: &str,
+        expires_at: OffsetDateTime,
+    ) -> Result<Option<PasswordResetCandidate>, AuthError> {
+        create_self_service_reset(&self.pool, email, token, expires_at).await
     }
 
     async fn preview_password_reset(&self, token: &str) -> Result<PasswordResetPreview, AuthError> {
@@ -399,6 +408,73 @@ impl Accounts for PgAccounts {
 }
 
 type GrantedInvite = Option<(Uuid, Vec<Uuid>)>;
+
+#[derive(FromRow)]
+struct ResetCandidateRow {
+    id: Uuid,
+    name: String,
+    email: String,
+    locale: String,
+}
+
+const FIND_RESET_USER_SQL: &str = "SELECT id, name, email, locale
+    FROM users
+    WHERE email IS NOT NULL
+      AND casefold(email COLLATE pg_unicode_fast) = casefold($1 COLLATE pg_unicode_fast)
+      AND is_active
+      AND NOT is_bot";
+
+const INSERT_SELF_RESET_SQL: &str = "INSERT INTO password_reset_tokens
+    (user_id, created_by, token_hash, expires_at)
+    VALUES ($1, $1, $2, $3)";
+
+async fn create_self_service_reset(
+    pool: &PgPool,
+    email: &str,
+    token: &str,
+    expires_at: OffsetDateTime,
+) -> Result<Option<PasswordResetCandidate>, AuthError> {
+    let failure = AuthError::internal("create self-service password reset");
+    let mut tx = pool.begin().await.map_err(&failure)?;
+    let Some(candidate): Option<ResetCandidateRow> = sqlx::query_as(FIND_RESET_USER_SQL)
+        .bind(email)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(&failure)?
+    else {
+        return Ok(None);
+    };
+    replace_self_reset_token(&mut tx, candidate.id, token, expires_at).await?;
+    tx.commit().await.map_err(failure)?;
+    Ok(Some(PasswordResetCandidate {
+        name: candidate.name,
+        email: candidate.email,
+        locale: Locale::from_db(&candidate.locale),
+    }))
+}
+
+async fn replace_self_reset_token(
+    tx: &mut super::cleanup_queue::Tx,
+    user_id: Uuid,
+    token: &str,
+    expires_at: OffsetDateTime,
+) -> Result<(), AuthError> {
+    let failure = AuthError::internal("store self-service password reset token");
+    let digest = Sha256::digest(token.as_bytes());
+    let _ = sqlx::query("DELETE FROM password_reset_tokens WHERE user_id = $1 AND used_at IS NULL")
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(&failure)?;
+    let _ = sqlx::query(INSERT_SELF_RESET_SQL)
+        .bind(user_id)
+        .bind(digest.as_slice())
+        .bind(expires_at)
+        .execute(&mut **tx)
+        .await
+        .map_err(failure)?;
+    Ok(())
+}
 
 async fn apply_reset_password(
     tx: &mut super::cleanup_queue::Tx,

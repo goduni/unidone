@@ -125,9 +125,10 @@ test("createInvite sends optional space and starter projects", async () => {
   }
 });
 
-test("notification channels API decoders handle providers, links, webhooks, list, rotate, and test", async () => {
+test("notification channels API decoders handle providers, links, webhooks, email, list, rotate, and test", async () => {
   const channelId = crypto.randomUUID();
   const webhookId = crypto.randomUUID();
+  const emailChannelId = crypto.randomUUID();
   const linkId = crypto.randomUUID();
   const spaceId = crypto.randomUUID();
   const fetcher = spyOn(globalThis, "fetch")
@@ -150,6 +151,15 @@ test("notification channels API decoders handle providers, links, webhooks, list
           details: {
             provider: "webhook",
             allow_http: false,
+          },
+        },
+        {
+          kind: "email",
+          configured: true,
+          setup_mode: "direct",
+          details: {
+            provider: "email",
+            from_address: "Unidone <no-reply@example.org>",
           },
         },
       ]),
@@ -185,6 +195,25 @@ test("notification channels API decoders handle providers, links, webhooks, list
         last_delivered_at: null,
         created_at: "2026-12-07T00:00:00Z",
         signing_secret: "whsec_aaaa1111",
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        id: emailChannelId,
+        kind: "email",
+        space_id: spaceId,
+        project_id: null,
+        label: "Team Alerts",
+        enabled: true,
+        events: ["tasks", "deadlines"],
+        metadata: {
+          provider: "email",
+          email: "team@example.org",
+        },
+        last_error: null,
+        last_delivered_at: null,
+        created_at: "2026-12-07T00:05:00Z",
+        signing_secret: null,
       }),
     )
     .mockResolvedValueOnce(
@@ -226,6 +255,22 @@ test("notification channels API decoders handle providers, links, webhooks, list
           last_delivered_at: null,
           created_at: "2026-12-07T00:00:00Z",
         },
+        {
+          id: emailChannelId,
+          kind: "email",
+          space_id: spaceId,
+          project_id: null,
+          label: "Team Alerts",
+          enabled: true,
+          events: ["tasks", "deadlines"],
+          metadata: {
+            provider: "email",
+            email: "team@example.org",
+          },
+          last_error: null,
+          last_delivered_at: null,
+          created_at: "2026-12-07T00:05:00Z",
+        },
       ]),
     )
     .mockResolvedValueOnce(
@@ -264,6 +309,12 @@ test("notification channels API decoders handle providers, links, webhooks, list
       provider: "webhook",
       allow_http: false,
     });
+    expect(providers[2]?.kind).toBe("email");
+    expect(providers[2]?.setup_mode).toBe("direct");
+    expect(providers[2]?.details).toEqual({
+      provider: "email",
+      from_address: "Unidone <no-reply@example.org>",
+    });
 
     const link = await createChannelLink("actor", {
       kind: "telegram",
@@ -281,8 +332,21 @@ test("notification channels API decoders handle providers, links, webhooks, list
     });
     expect(created.signing_secret).toBe("whsec_aaaa1111");
 
+    const createdEmail = await createChannel("actor", {
+      kind: "email",
+      label: "Team Alerts",
+      email: "team@example.org",
+      events: ["tasks", "deadlines"],
+      space_id: spaceId,
+    });
+    expect(createdEmail.kind).toBe("email");
+    expect(createdEmail.metadata).toEqual({
+      provider: "email",
+      email: "team@example.org",
+    });
+
     const channels = await listChannels("actor", undefined, { spaceId });
-    expect(channels).toHaveLength(2);
+    expect(channels).toHaveLength(3);
     expect(channels[0]?.metadata).toEqual({
       provider: "telegram",
       chat_type: "supergroup",
@@ -295,6 +359,10 @@ test("notification channels API decoders handle providers, links, webhooks, list
       url: "https://hooks.example.com/unidone",
       secret_hint: "whsec_…abcd",
       timeout_secs: 10,
+    });
+    expect(channels[2]?.metadata).toEqual({
+      provider: "email",
+      email: "team@example.org",
     });
 
     const rotated = await updateChannel("actor", webhookId, {

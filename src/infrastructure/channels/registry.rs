@@ -37,7 +37,6 @@ impl ChannelRegistry {
             .map(|(kind, _)| kind.as_str())
             .collect()
     }
-
     pub(crate) async fn statuses(&self) -> Vec<ChannelProviderStatus> {
         let mut statuses = Vec::with_capacity(self.providers.len());
         for provider in self.providers.values() {

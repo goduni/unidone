@@ -81,6 +81,24 @@ impl AuthRateLimiter {
             .map(rate_limited_response)
     }
 
+    pub(crate) fn check_password_reset(
+        &self,
+        client: Option<&str>,
+        email: &str,
+    ) -> Option<Response> {
+        let scope = client.unwrap_or("local");
+        if let Err(retry) = self.check_with_limit(&format!("pwreset_ip:{scope}"), 10) {
+            return Some(rate_limited_response(retry));
+        }
+        let normalized = email.trim().to_ascii_lowercase();
+        if normalized.is_empty() {
+            return None;
+        }
+        self.check_with_limit(&format!("pwreset:{scope}:{normalized}"), 5)
+            .err()
+            .map(rate_limited_response)
+    }
+
     fn client_ip(&self, request: &Request) -> Option<String> {
         if self.trust_proxy == ProxyTrust::Trusted
             && let Some(forwarded) = forwarded_ip(request.headers())

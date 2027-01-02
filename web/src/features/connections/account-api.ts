@@ -280,7 +280,7 @@ export const issueBotToken = (
 
 // --- External Notification Channels (5.3) ---
 
-const channelKind = oneOf("telegram", "webhook");
+const channelKind = oneOf("telegram", "webhook", "email");
 const setupMode = oneOf("link", "direct");
 const linkTargetKind = oneOf("private", "group", "channel");
 
@@ -296,6 +296,10 @@ export type ProviderDetails =
   | {
       provider: "webhook";
       allow_http: boolean;
+    }
+  | {
+      provider: "email";
+      from_address: string | null;
     };
 
 function decodeProviderDetails(value: unknown): ProviderDetails {
@@ -310,6 +314,10 @@ function decodeProviderDetails(value: unknown): ProviderDetails {
   if (base.provider === "webhook") {
     const { allow_http } = object({ allow_http: bool })(value);
     return { provider: "webhook", allow_http };
+  }
+  if (base.provider === "email") {
+    const { from_address } = object({ from_address: nullable(str) })(value);
+    return { provider: "email", from_address };
   }
   throw Error(
     tr(
@@ -332,6 +340,10 @@ export type ChannelMetadata =
       url: string;
       secret_hint: string;
       timeout_secs: number;
+    }
+  | {
+      provider: "email";
+      email: string;
     };
 
 function decodeChannelMetadata(value: unknown): ChannelMetadata {
@@ -358,6 +370,10 @@ function decodeChannelMetadata(value: unknown): ChannelMetadata {
       timeout_secs: count,
     })(value);
     return { provider: "webhook", url, secret_hint, timeout_secs };
+  }
+  if (base.provider === "email") {
+    const { email } = object({ email: str })(value);
+    return { provider: "email", email };
   }
   throw Error(
     tr(
@@ -440,18 +456,26 @@ export const listChannels = (
   }).then(list(channelView));
 };
 
-export const createChannel = (
-  account: string,
-  draft: {
-    kind: "webhook";
-    label: string;
-    url: string;
-    events?: string[];
-    timeout_secs?: number;
-    space_id?: string | null;
-    project_id?: string | null;
-  },
-) =>
+export type CreateChannelDraft =
+  | {
+      kind: "webhook";
+      label: string;
+      url: string;
+      events?: string[];
+      timeout_secs?: number;
+      space_id?: string | null;
+      project_id?: string | null;
+    }
+  | {
+      kind: "email";
+      label?: string;
+      email: string;
+      events?: string[];
+      space_id?: string | null;
+      project_id?: string | null;
+    };
+
+export const createChannel = (account: string, draft: CreateChannelDraft) =>
   api("/api/channels", {
     method: "POST",
     headers: {
@@ -489,6 +513,7 @@ export const updateChannel = (
     url?: string;
     timeout_secs?: number;
     rotate_secret?: boolean;
+    email?: string;
   },
 ) =>
   api("/api/channels/" + channelId, {

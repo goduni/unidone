@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { isSafeBannerUrl } from "../src/features/admin/announcement-bar";
 import {
   adminSettingsStatus,
+  adminSmtpTestResult,
   adminUsersPage,
   announcementBanner,
   auditLogPage,
@@ -60,6 +61,8 @@ describe("admin decoders and formatting", () => {
         uptime_seconds: 86_400,
         push_devices: 5,
         telegram_channels: 3,
+        email_channels: 2,
+        smtp_configured: true,
         channels_with_errors: 0,
         pending_deliveries: 1,
         failed_deliveries: 0,
@@ -110,6 +113,7 @@ describe("admin decoders and formatting", () => {
           version: 2,
         },
         telegram_configured: true,
+        smtp_configured: true,
         web_push_ready: true,
         version: "0.1.0",
       },
@@ -118,7 +122,11 @@ describe("admin decoders and formatting", () => {
     expect(parsed.storage.pending_upload_bytes).toBe(4096);
     expect(parsed.activity.dau).toBe(4);
     expect(parsed.health.database_bytes).toBe(24_576_000);
+    expect(parsed.health.smtp_configured).toBe(true);
+    expect(parsed.health.email_channels).toBe(2);
+    expect(parsed.runtime.smtp_configured).toBe(true);
     expect(parsed.runtime.banner?.version).toBe(2);
+    expect(adminSmtpTestResult({ ok: true, error: null }).ok).toBe(true);
   });
 
   test("users, settings, audit, cleanup, and banner decoders validate payloads", () => {

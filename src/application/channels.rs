@@ -28,6 +28,7 @@ const fn default_webhook_timeout_secs() -> u64 {
 pub(crate) enum ChannelKind {
     Telegram,
     Webhook,
+    Email,
 }
 
 impl ChannelKind {
@@ -35,6 +36,7 @@ impl ChannelKind {
         match self {
             Self::Telegram => "telegram",
             Self::Webhook => "webhook",
+            Self::Email => "email",
         }
     }
 
@@ -42,6 +44,7 @@ impl ChannelKind {
         match raw.trim().to_ascii_lowercase().as_str() {
             "telegram" => Some(Self::Telegram),
             "webhook" => Some(Self::Webhook),
+            "email" => Some(Self::Email),
             _ => None,
         }
     }
@@ -49,7 +52,7 @@ impl ChannelKind {
     pub(crate) const fn setup_mode(self) -> ProviderSetupMode {
         match self {
             Self::Telegram => ProviderSetupMode::Link,
-            Self::Webhook => ProviderSetupMode::Direct,
+            Self::Webhook | Self::Email => ProviderSetupMode::Direct,
         }
     }
 }
@@ -107,6 +110,9 @@ pub(crate) enum ChannelConfig {
         #[serde(default = "default_webhook_timeout_secs")]
         timeout_secs: u64,
     },
+    Email {
+        email: String,
+    },
 }
 
 impl ChannelConfig {
@@ -129,6 +135,7 @@ impl ChannelConfig {
                 secret,
                 timeout_secs,
             } => webhook_metadata(url, &secret, timeout_secs),
+            Self::Email { email } => ChannelMetadata::Email { email },
         }
     }
 }
@@ -156,6 +163,9 @@ pub(crate) enum ChannelMetadata {
         secret_hint: String,
         timeout_secs: u64,
     },
+    Email {
+        email: String,
+    },
 }
 
 /// Provider-specific status metadata exposed on `GET /api/channels/providers`.
@@ -168,6 +178,9 @@ pub(crate) enum ProviderDetails {
     },
     Webhook {
         allow_http: bool,
+    },
+    Email {
+        from_address: Option<String>,
     },
 }
 
@@ -268,6 +281,9 @@ pub(crate) enum DirectChannelTarget {
         url: String,
         timeout_secs: Option<u64>,
     },
+    Email {
+        email: String,
+    },
 }
 
 pub(crate) struct CreateChannel {
@@ -285,6 +301,7 @@ pub(crate) struct UpdateChannel {
     pub url: Option<String>,
     pub timeout_secs: Option<u64>,
     pub rotate_secret: Option<bool>,
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -297,6 +314,8 @@ pub(crate) enum ChannelError {
     Forbidden,
     #[error("Notification channel was not found.")]
     NotFound,
+    #[error("A notification channel for this destination already exists in this scope.")]
+    Conflict,
     #[error("failed to {operation}")]
     Storage {
         operation: &'static str,

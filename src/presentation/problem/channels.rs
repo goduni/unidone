@@ -26,6 +26,7 @@ impl From<ChannelError> for Problem {
             ChannelError::NotFound => {
                 Self::new(StatusCode::NOT_FOUND, "channel_not_found", message)
             }
+            ChannelError::Conflict => Self::new(StatusCode::CONFLICT, "channel_conflict", message),
             ChannelError::Storage { operation, source } => {
                 Self::storage(operation, source.as_ref())
             }

@@ -4,11 +4,17 @@ mod settings;
 mod users;
 
 use super::attachments::PgAttachments;
-use crate::application::admin::{
-    AdminError, AdminSettingsStatus, AdminSettingsUpdate, AdminUserRow, AdminUsersPage,
-    AnnouncementBanner, AuditLogPage, CleanupSweepReport, CreateAdminUser, CreatedAdminUser,
-    InstanceOverview, IssuedPasswordReset, RevokedSessions, RevokedTokens, RuntimeConfig,
-    UserFilter, UserUpdate,
+use crate::{
+    application::{
+        admin::{
+            AdminError, AdminSettingsStatus, AdminSettingsUpdate, AdminSmtpTestResult,
+            AdminUserRow, AdminUsersPage, AnnouncementBanner, AuditLogPage, CleanupSweepReport,
+            CreateAdminUser, CreatedAdminUser, InstanceOverview, IssuedPasswordReset,
+            RevokedSessions, RevokedTokens, RuntimeConfig, UserFilter, UserUpdate,
+        },
+        mailer::{Mailer, build_admin_test_email, normalize_email_address},
+    },
+    domain::locale::Locale,
 };
 use audit::AuditEvent;
 use serde_json::json;
@@ -30,6 +36,7 @@ pub(crate) struct PgAdmin {
     pool: PgPool,
     runtime: RuntimeConfig,
     attachments: Arc<PgAttachments>,
+    mailer: Arc<Mailer>,
 }
 
 impl PgAdmin {
@@ -37,11 +44,13 @@ impl PgAdmin {
         pool: PgPool,
         runtime: RuntimeConfig,
         attachments: Arc<PgAttachments>,
+        mailer: Arc<Mailer>,
     ) -> Self {
         Self {
             pool,
             runtime,
             attachments,
+            mailer,
         }
     }
 
@@ -147,6 +156,56 @@ impl PgAdmin {
         require_admin(&self.pool, actor).await?;
         audit::list(&self.pool, limit).await
     }
+
+    pub(crate) async fn send_test_email(
+        &self,
+        actor: Uuid,
+        recipient: &str,
+        locale: Locale,
+    ) -> Result<AdminSmtpTestResult, AdminError> {
+        require_admin(&self.pool, actor).await?;
+        if !self.mailer.is_configured() {
+            return Err(AdminError::SmtpNotConfigured);
+        }
+        let normalized = normalize_email_address(recipient)
+            .map_err(|issue| AdminError::InvalidInput(issue.to_string()))?;
+        let outcome = dispatch_test_email(&self.mailer, &normalized, locale).await;
+        record_smtp_test_audit(&self.pool, actor, &normalized, &outcome).await?;
+        Ok(outcome)
+    }
+}
+
+async fn dispatch_test_email(
+    mailer: &Mailer,
+    recipient: &str,
+    locale: Locale,
+) -> AdminSmtpTestResult {
+    let message = build_admin_test_email(recipient, locale);
+    match mailer.send(&message).await {
+        Ok(()) => AdminSmtpTestResult {
+            ok: true,
+            error: None,
+        },
+        Err(error) => AdminSmtpTestResult {
+            ok: false,
+            error: Some(error.to_string().chars().take(300).collect()),
+        },
+    }
+}
+
+async fn record_smtp_test_audit(
+    pool: &PgPool,
+    actor: Uuid,
+    recipient: &str,
+    outcome: &AdminSmtpTestResult,
+) -> Result<(), AdminError> {
+    let event = AuditEvent {
+        actor,
+        action: "smtp.test_sent",
+        target: None,
+        details: json!({ "to": recipient, "ok": outcome.ok }),
+    };
+    audit::record(pool, event).await
 }
 
 async fn record_cleanup_audit(

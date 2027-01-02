@@ -14,6 +14,7 @@ import { Feedback } from "../../shared/ui";
 export type RegistrationPolicy = {
   mode: "open" | "invite" | "closed";
   bootstrap: boolean;
+  smtp_configured: boolean;
 };
 
 export function Register({
@@ -181,10 +182,15 @@ export function Register({
         <Field name="email" label="Email" type="email" />
       </Disclosure>
       <p className="muted">
-        {tr(
-          "Открытая бета: сохраните пароль — восстановление по почте пока не доступно. Замечания и баги принимаем в ",
-          "Open beta: save your password — email recovery is not available yet. Report feedback and bugs in ",
-        )}
+        {policy.smtp_configured
+          ? tr(
+              "Укажите email, чтобы при необходимости сбросить пароль самостоятельно. Замечания и баги принимаем в ",
+              "Add an email to enable self-service password recovery. Report feedback and bugs in ",
+            )
+          : tr(
+              "Открытая бета: сохраните пароль — восстановление по почте пока не доступно. Замечания и баги принимаем в ",
+              "Open beta: save your password — email recovery is not available yet. Report feedback and bugs in ",
+            )}
         <a
           href="https://github.com/goduni/unidone/issues"
           target="_blank"
