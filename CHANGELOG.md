@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Instance administration:** Dedicated server administrator section with user management (activation, admin roles, password reset links, per-user S3 storage quotas), live settings (`REGISTRATION_MODE`, attachment upload limit, default storage quota), announcement banner, S3 storage overview with top consumers and manual cleanup sweep, DAU/WAU/MAU activity pulse, system health diagnostics, and an admin audit log.
+- **Board column templates and batch setup:** Space-level reusable column templates, starter workflow presets, and batch column setup when creating or initializing projects and boards.
+- **Expanded MCP server:**
+  - Personal & workspace tools: `whoami`, `list_deadlines`, `search_space_tasks`, `bulk_edit_tasks`, `list_task_activity`, comment reactions, and column template management (`list_column_templates`, `manage_column_template`).
+  - Service account (AI agent) management tools (`list_service_accounts`, `manage_service_account`) for human accounts.
+  - Compact server admin tools (`admin_get_status`, `admin_list_users`, `admin_manage_user`, `admin_update_settings`, `admin_cleanup_storage`) exposed only to server administrator accounts.
+- **Persistent web sessions:** Long-lived browser sessions using `Max-Age` cookies with configurable `SESSION_TTL_DAYS` (`1..365`, default `30`) and automatic sliding refresh past half their lifetime.
+- **List view status switcher:** Inline status/column switcher directly in the task list view.
+
+### Changed
+- **Board column UX:** Clarified across board settings and empty-board onboarding that board columns define task statuses.
+
+### Fixed
+- **Admin UI responsiveness:** Fixed admin panel layout width and responsive breakpoints on narrow viewports.
+
 ## [0.1.0] - 2026-12-10
 
 Initial open-source release of Unidone under the MIT License.
