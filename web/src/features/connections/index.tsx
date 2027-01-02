@@ -16,6 +16,7 @@ import {
 import { connections, listTokens, accountRequest } from "./account-api";
 import { Invites } from "./invites";
 import { NotificationChannels } from "./channels";
+import { CalendarFeed } from "./calendar-feed";
 import { ServiceAccounts } from "./bots";
 import { TokenDialog } from "./token-dialog";
 export {
@@ -24,6 +25,11 @@ export {
   listSessions,
   revokeOtherSessions,
   revokeSession,
+  getCalendarFeed,
+  issueCalendarFeed,
+  updateCalendarFeed,
+  revokeCalendarFeed,
+  resolveCalendarFeedUrl,
 } from "./account-api";
 export {
   AcceptInviteDialog,
@@ -126,6 +132,7 @@ export function Connections({
           />
         </div>
         <div className="profile-column">
+          <CalendarFeed account={account} />
           <ServiceAccounts
             account={account}
             refreshKey={botsVersion}

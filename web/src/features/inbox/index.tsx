@@ -206,6 +206,14 @@ function DeadlinesSection({
             {t("Все", "All")}
           </button>
         </fieldset>
+        <a
+          className="button calendar-feed-link"
+          data-variant="quiet"
+          href="/account/connections?section=calendar"
+        >
+          <Icon name="calendar" size={14} />
+          {t("Календарь (.ics)", "Calendar (.ics)")}
+        </a>
       </div>
       {data.state.status === "error" ? (
         <Feedback

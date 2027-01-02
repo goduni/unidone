@@ -3,6 +3,7 @@ mod activity;
 pub(crate) mod admin;
 pub(crate) mod attachments;
 pub(crate) mod avatars;
+pub(crate) mod calendar;
 mod cleanup_queue;
 pub(in crate::infrastructure) mod inbox_dispatch;
 mod models;

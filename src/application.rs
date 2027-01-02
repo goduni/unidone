@@ -2,6 +2,7 @@ pub(crate) mod admin;
 pub(crate) mod attachments;
 pub(crate) mod auth;
 pub(crate) mod avatars;
+pub(crate) mod calendar;
 pub(crate) mod channels;
 pub(crate) mod comments;
 pub(crate) mod events;

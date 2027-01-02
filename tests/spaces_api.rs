@@ -15,6 +15,9 @@ mod boards;
 #[path = "spaces_api/bulk_edit.rs"]
 mod bulk_edit;
 #[cfg(test)]
+#[path = "spaces_api/calendar.rs"]
+mod calendar;
+#[cfg(test)]
 #[path = "spaces_api/client.rs"]
 mod client;
 #[cfg(test)]
