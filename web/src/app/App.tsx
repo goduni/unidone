@@ -4,7 +4,16 @@ import { ResourceLink } from "../shared/controls";
 import { useLocale, useTr, type Locale } from "../shared/i18n";
 import { saveAccountLocale } from "../shared/profile";
 import { Dialog, Feedback, Icon, type IconName } from "../shared/ui";
-import { lazy, Suspense, useState, useEffect, useCallback } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
+import { isCommandPaletteShortcut } from "../shared/hotkeys";
 import {
   Home,
   Inbox,
@@ -54,6 +63,7 @@ import {
 } from "../features/spaces";
 import {
   BoardTasks,
+  CreateTask,
   TaskDetails,
   ProjectSearch,
   boardReturnHref,
@@ -69,6 +79,7 @@ import {
   ReminderTaskPicker,
   SpaceSearchPage,
   WorkspaceSearch,
+  type PaletteBoardContext,
 } from "./task-search";
 import "./style.css";
 import "./workspace.css";
@@ -178,6 +189,16 @@ function Workspace({
   }, []);
   const compact = mobile ? !mobileOpen : collapsed;
   const [searchOpen, setSearchOpen] = useState(false);
+  const [paletteProject, setPaletteProject] = useState<{
+    projectPath: string;
+    boardId: string | undefined;
+    view: TaskViewMode;
+    canCreateTask: boolean;
+  } | null>(null);
+  const paletteHandlersRef = useRef<{
+    openCreateTask?: (() => void) | undefined;
+    openShortcutsHelp?: (() => void) | undefined;
+  }>({});
   const [tourOpen, setTourOpen] = useState(false);
   const [, setWelcomeResumeTick] = useState(0);
   const welcomeResume = path === "/welcome" ? null : readWelcomeResume(actorId);
@@ -244,14 +265,7 @@ function Workspace({
       setProjectDialog(null);
     };
     const shortcut = (e: KeyboardEvent) => {
-      if (
-        e.defaultPrevented ||
-        !(e.ctrlKey || e.metaKey) ||
-        e.altKey ||
-        e.shiftKey ||
-        (e.key.toLowerCase() !== "k" && e.code !== "KeyK")
-      )
-        return;
+      if (!isCommandPaletteShortcut(e)) return;
       if (document.querySelector('dialog[open]:not([data-layout="search"])'))
         return;
       e.preventDefault();
@@ -331,6 +345,38 @@ function Workspace({
     spaceId ? projectRevisions[spaceId] : 0,
   );
   const projectPath = projectId ? spacePath + "/projects/" + projectId : "";
+  const openCreateFromPalette = useCallback(() => {
+    paletteHandlersRef.current.openCreateTask?.();
+  }, []);
+  const openShortcutsFromPalette = useCallback(() => {
+    paletteHandlersRef.current.openShortcutsHelp?.();
+  }, []);
+  const registerPaletteHandlers = useCallback(
+    (handlers: {
+      openCreateTask?: (() => void) | undefined;
+      openShortcutsHelp?: (() => void) | undefined;
+    }) => {
+      paletteHandlersRef.current = handlers;
+    },
+    [],
+  );
+  const paletteBoardContext = useMemo<PaletteBoardContext | null>(() => {
+    if (!paletteProject || paletteProject.projectPath !== projectPath) {
+      return null;
+    }
+    return {
+      ...paletteProject,
+      openCreateTask: openCreateFromPalette,
+      openShortcutsHelp: paletteProject.boardId
+        ? openShortcutsFromPalette
+        : undefined,
+    };
+  }, [
+    openCreateFromPalette,
+    openShortcutsFromPalette,
+    paletteProject,
+    projectPath,
+  ]);
   if (
     path === "/" ||
     path === "/login" ||
@@ -601,6 +647,8 @@ function Workspace({
                     ? "calendar"
                     : "list"
               }
+              onPaletteContext={setPaletteProject}
+              registerPaletteHandlers={registerPaletteHandlers}
             />
           )}
         </main>
@@ -630,6 +678,8 @@ function Workspace({
           spaces={data}
           space={space}
           projectPath={projectPath}
+          isAdmin={isAdmin}
+          boardContext={paletteBoardContext}
           close={() => setSearchOpen(false)}
         />
       )}
@@ -717,6 +767,8 @@ function ProjectPage({
   actorId,
   itemId,
   view,
+  onPaletteContext,
+  registerPaletteHandlers,
 }: {
   projectsChanged: () => void;
   path: string;
@@ -726,11 +778,24 @@ function ProjectPage({
   actorId: string;
   itemId: string | undefined;
   view: TaskViewMode;
+  onPaletteContext: (
+    context: {
+      projectPath: string;
+      boardId: string | undefined;
+      view: TaskViewMode;
+      canCreateTask: boolean;
+    } | null,
+  ) => void;
+  registerPaletteHandlers: (handlers: {
+    openCreateTask?: (() => void) | undefined;
+    openShortcutsHelp?: (() => void) | undefined;
+  }) => void;
 }) {
   const { tr } = useTr();
   const params = new URLSearchParams(location.search);
   const linkedBoard = params.get("board");
   const [creatingBoard, setCreatingBoard] = useState(false);
+  const [paletteCreateOpen, setPaletteCreateOpen] = useState(false);
   const data = useRead(
     path,
     async (s) => {
@@ -742,6 +807,37 @@ function ProjectPage({
     },
     true,
   );
+  const ready = data.state.status === "ready" ? data.state.value : null;
+  const projectWritable = Boolean(
+    ready && !ready.project.archived_at && ready.project.role !== "observer",
+  );
+  const activeBoard = boardId
+    ? ready?.items.find((item) => item.id === boardId)
+    : undefined;
+  const fallbackBoard = ready?.items.find((item) => item.columns.length > 0);
+  const canCreateTask = Boolean(
+    projectWritable &&
+    (boardId ? activeBoard && activeBoard.columns.length > 0 : fallbackBoard),
+  );
+  useEffect(() => {
+    onPaletteContext({
+      projectPath: path,
+      boardId,
+      view,
+      canCreateTask,
+    });
+    return () => onPaletteContext(null);
+  }, [boardId, canCreateTask, onPaletteContext, path, view]);
+  useEffect(() => {
+    if (boardId) return;
+    registerPaletteHandlers({
+      openCreateTask:
+        canCreateTask && fallbackBoard
+          ? () => setPaletteCreateOpen(true)
+          : undefined,
+    });
+    return () => registerPaletteHandlers({});
+  }, [boardId, canCreateTask, fallbackBoard, registerPaletteHandlers]);
   const canManageBoards =
     data.state.status === "ready" &&
     !data.state.value.project.archived_at &&
@@ -752,6 +848,7 @@ function ProjectPage({
   if (previousDialogContext !== dialogContext) {
     setPreviousDialogContext(dialogContext);
     if (creatingBoard) setCreatingBoard(false);
+    if (paletteCreateOpen) setPaletteCreateOpen(false);
   }
   const refreshProject = () => {
     data.reload();
@@ -761,29 +858,49 @@ function ProjectPage({
     <Result data={data}>
       {({ project, items }) => {
         const boardPath = path + "/boards/" + (boardId ?? "");
+        const paletteCreateDialog =
+          !boardId && paletteCreateOpen && canCreateTask && fallbackBoard ? (
+            <CreateTask
+              project={path}
+              board={fallbackBoard.id}
+              column={undefined}
+              close={() => setPaletteCreateOpen(false)}
+              reload={data.reload}
+              created={(taskId) => navigate(path + "/tasks/" + taskId)}
+            />
+          ) : null;
         return section === "members" && itemId ? (
-          <ProjectMemberProfile
-            project={path}
-            projectName={project.name}
-            userId={itemId}
-          />
+          <>
+            <ProjectMemberProfile
+              project={path}
+              projectName={project.name}
+              userId={itemId}
+            />
+            {paletteCreateDialog}
+          </>
         ) : section === "search" ? (
-          <ProjectSearch
-            key={location.search}
-            project={path}
-            initialQuery={params.get("q") ?? ""}
-          />
+          <>
+            <ProjectSearch
+              key={location.search}
+              project={path}
+              initialQuery={params.get("q") ?? ""}
+            />
+            {paletteCreateDialog}
+          </>
         ) : section === "tasks" && itemId ? (
-          <TaskDetails
-            extras={(item) => (
-              <TaskNotifications spaceId={spaceId} taskKey={item.reference} />
-            )}
-            key={itemId}
-            project={path}
-            id={itemId}
-            writable={!project.archived_at && project.role !== "observer"}
-            removed={(id) => navigate(boardReturnHref(path, id))}
-          />
+          <>
+            <TaskDetails
+              extras={(item) => (
+                <TaskNotifications spaceId={spaceId} taskKey={item.reference} />
+              )}
+              key={itemId}
+              project={path}
+              id={itemId}
+              writable={!project.archived_at && project.role !== "observer"}
+              removed={(id) => navigate(boardReturnHref(path, id))}
+            />
+            {paletteCreateDialog}
+          </>
         ) : !boardId && params.get("open") === "first" && items[0] ? (
           <Redirect
             path={
@@ -798,6 +915,7 @@ function ProjectPage({
             <BoardTasks
               key={boardId}
               boards={items}
+              registerPaletteHandlers={registerPaletteHandlers}
               chooseBoard={(next) =>
                 navigate(path + "/boards/" + next + "?view=" + view)
               }
@@ -943,6 +1061,7 @@ function ProjectPage({
                 )}
               </section>
             </div>
+            {paletteCreateDialog}
           </div>
         );
       }}

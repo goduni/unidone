@@ -137,6 +137,11 @@ for (const [scenario, name, expected] of [
     "ok",
   ],
   [
+    "command-palette-and-hotkeys",
+    "command palette navigates across projects, views and actions and board hotkeys respect editable fields and RU layout",
+    "ok",
+  ],
+  [
     "attachment-drafts",
     "comment drafts preview locally before upload and task files upload in one step with cancel",
     "ok",
