@@ -26,7 +26,7 @@ struct Row {
 
 macro_rules! select_comments {
     ($filter:literal) => {
-        concat!("SELECT c.*,u.login,u.name,u.is_bot FROM task_comments c JOIN users u ON u.id=c.author_id WHERE c.task_id=$1 ", $filter)
+        concat!("SELECT c.id,c.task_id,c.author_id,c.body,c.reply_to_id,c.mention_ids,c.created_at,c.edited_at,u.login,u.name,u.is_bot FROM task_comments c JOIN users u ON u.id=c.author_id WHERE c.task_id=$1 ", $filter)
     }
 }
 

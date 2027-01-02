@@ -86,7 +86,7 @@ pub(super) struct Deadlines {
 #[serde(deny_unknown_fields)]
 pub(super) struct SpaceSearch {
     pub space_id: Uuid,
-    /// Optional case-insensitive substring matching title, description or task key (for example WEB-42).
+    /// Optional full-text or substring query matching title, description, comments, or task key (for example WEB-42).
     pub query: Option<String>,
     /// Optional project key to narrow search to one project.
     pub project_key: Option<String>,
@@ -100,7 +100,7 @@ pub(super) struct SpaceSearch {
 pub(super) struct Search {
     pub space_id: Uuid,
     pub project_key: String,
-    /// Case-insensitive substring of title or description.
+    /// Optional full-text or substring query matching title, description, comments, or task key.
     pub query: Option<String>,
     pub assignee_id: Option<Uuid>,
     pub is_complete: Option<bool>,

@@ -1,15 +1,40 @@
-WITH board_tasks AS (
+WITH query_terms AS (
+    SELECT
+        plainto_tsquery('russian', $3)
+        || plainto_tsquery('english', $3)
+        || CASE
+               WHEN $8::text <> '' AND $9::text <> '' THEN
+                   plainto_tsquery('russian', $8::text) && plainto_tsquery('english', $9::text)
+               ELSE ''::tsquery
+           END AS tsq
+),
+board_tasks AS (
     SELECT t.id, t.title, p.key || '-' || t.number AS reference, t.number, t.board_id,
            t.column_id, t.position, t.priority, t.parent_id, t.assignee_id, t.due_at, c.is_complete
     FROM tasks t
     JOIN projects p ON p.id = t.project_id
     JOIN board_columns c ON c.id = t.column_id
+    CROSS JOIN query_terms q
     WHERE t.project_id = $1
       AND t.board_id = $2
-      AND ($3 = ''
-           OR lower(t.title) LIKE $4 ESCAPE '\'
-           OR lower(COALESCE(t.description, '')) LIKE $4 ESCAPE '\'
-           OR lower(p.key || '-' || t.number) LIKE $4 ESCAPE '\')
+      AND (
+          $3 = ''
+          OR ($5::text IS NOT NULL AND $6::numeric IS NOT NULL AND p.key = $5::text AND t.number = $6::numeric)
+          OR ($5::text IS NOT NULL AND $7::text IS NOT NULL AND p.key = $5::text AND ($7::text = '%' OR t.number::text LIKE $7::text))
+          OR ($10::numeric IS NOT NULL AND t.number = $10::numeric)
+          OR t.search_vector @@ q.tsq
+          OR lower(t.title) LIKE $4 ESCAPE '\'
+          OR (t.description IS NOT NULL AND lower(t.description) LIKE $4 ESCAPE '\')
+          OR EXISTS (
+              SELECT 1
+              FROM task_comments tc
+              WHERE tc.task_id = t.id
+                AND (
+                    tc.search_vector @@ q.tsq
+                    OR (tc.body IS NOT NULL AND lower(tc.body) LIKE $4 ESCAPE '\')
+                )
+          )
+      )
 ),
 comment_counts AS (
     SELECT tc.task_id, count(*)::bigint AS total
